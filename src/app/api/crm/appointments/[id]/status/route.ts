@@ -90,12 +90,19 @@ export async function PATCH(
       );
     }
 
-    // 2. If transitioned to CANCELLED, cancel scheduled reminders and send cancellation notification
-    if (status === "CANCELLED" && previousStatus !== "CANCELLED") {
+    // 2. If transitioned to CANCELLED or NO_SHOW, cancel scheduled reminders
+    if (
+      (status === "CANCELLED" || status === "NO_SHOW") &&
+      previousStatus !== "CANCELLED" &&
+      previousStatus !== "NO_SHOW"
+    ) {
       cancelAppointmentReminders(appointment._id).catch((e) =>
-        console.error("Error cancelling reminders on cancellation:", e)
+        console.error(`Error cancelling reminders on ${status}:`, e)
       );
+    }
 
+    // 3. If transitioned to CANCELLED, send cancellation notification
+    if (status === "CANCELLED" && previousStatus !== "CANCELLED") {
       // Non-blocking cancellation template dispatch
       Promise.all([
         Customer.findById(appointment.customerId),

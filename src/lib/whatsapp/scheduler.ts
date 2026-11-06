@@ -290,9 +290,21 @@ export async function processDueWhatsAppJobs(options?: {
     try {
       if (lockedJob.jobType === "APPOINTMENT_REMINDER") {
         const appointment = await Appointment.findById(lockedJob.appointmentId);
-        if (!appointment || ["CANCELLED", "NO_SHOW"].includes(appointment.status)) {
+        // Suppress reminder if appointment cancelled, no-show, in-service, completed, or already started
+        const isPastStart = appointment ? new Date(appointment.startAt).getTime() <= Date.now() : false;
+        if (
+          !appointment ||
+          ["CANCELLED", "NO_SHOW", "IN_SERVICE", "COMPLETED"].includes(appointment.status) ||
+          isPastStart
+        ) {
           lockedJob.status = "CANCELLED";
-          lockedJob.lastError = "Appointment was cancelled or not found";
+          lockedJob.lastError = !appointment
+            ? "Appointment was not found"
+            : ["CANCELLED", "NO_SHOW"].includes(appointment.status)
+            ? `Appointment is in ${appointment.status} status; reminder cancelled`
+            : isPastStart
+            ? "Appointment start time has already passed; reminder suppressed"
+            : `Appointment is already in ${appointment.status} status; reminder suppressed`;
           await lockedJob.save();
           summary.details.push({
             jobId: lockedJob._id.toString(),

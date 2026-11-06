@@ -311,7 +311,7 @@ export async function retryWhatsAppMessage(logId: string): Promise<WhatsAppSendR
     throw new Error("Message log not found");
   }
 
-  if (log.status === "DELIVERED" || log.status === "READ") {
+  if (log.status === "SENT" || log.status === "DELIVERED" || log.status === "READ") {
     return {
       success: true,
       messageId: log._id.toString(),

@@ -162,6 +162,7 @@ export interface IInvoice {
   auditLog: IInvoiceAudit[];
   notes?: string;
   secureAccessToken?: string;
+  tokenRevokedAt?: Date;
   receiptSentAt?: Date;
   paidAt?: Date;
   createdAt: Date;

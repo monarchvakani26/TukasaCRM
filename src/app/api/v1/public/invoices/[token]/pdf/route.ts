@@ -36,6 +36,17 @@ export async function GET(
       );
     }
 
+    if (invoice.tokenRevokedAt) {
+      return NextResponse.json(
+        {
+          success: false,
+          error:
+            "This invoice access link has been revoked or rotated. Please request an updated receipt from Tukasa Salon.",
+        },
+        { status: 410 }
+      );
+    }
+
     const customer = invoice.customerId as any;
     const appointment = invoice.appointmentId as any;
 
@@ -85,7 +96,9 @@ export async function GET(
       headers: {
         "Content-Type": "application/pdf",
         "Content-Disposition": `inline; filename="Invoice-${invoice.invoiceNumber}.pdf"`,
-        "Cache-Control": "private, max-age=3600",
+        "Cache-Control": "private, no-cache, no-store, must-revalidate",
+        Pragma: "no-cache",
+        Expires: "0",
       },
     });
   } catch (error: any) {

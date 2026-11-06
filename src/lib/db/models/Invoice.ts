@@ -28,6 +28,7 @@ export interface IInvoiceDocument extends Document {
   auditLog: IInvoiceAudit[];
   notes?: string;
   secureAccessToken: string;
+  tokenRevokedAt?: Date;
   receiptSentAt?: Date;
   paidAt?: Date;
   createdAt: Date;
@@ -214,6 +215,9 @@ const InvoiceSchema = new Schema<IInvoiceDocument>(
       unique: true,
       index: true,
       default: () => crypto.randomBytes(24).toString("hex"),
+    },
+    tokenRevokedAt: {
+      type: Date,
     },
     receiptSentAt: {
       type: Date,
