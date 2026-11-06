@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { connectToDatabase } from "@/lib/db/mongodb";
-import { Appointment } from "@/lib/db/models/Appointment";
+import { Appointment, generateSlotLockTokens } from "@/lib/db/models/Appointment";
 import { Customer } from "@/lib/db/models/Customer";
 import { Service } from "@/lib/db/models/Service";
 import { Staff } from "@/lib/db/models/Staff";
@@ -203,6 +203,10 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    const slotLocks = staffId
+      ? generateSlotLockTokens(date, staffId, startTime, endTime)
+      : [];
+
     const appointment = await Appointment.create({
       bookingReference,
       customerId: resolvedCustomerId,
@@ -213,6 +217,7 @@ export async function POST(req: NextRequest) {
       endTime,
       startAt,
       endAt,
+      slotLocks,
       status: "CONFIRMED",
       source,
       price: service.price,
@@ -230,6 +235,13 @@ export async function POST(req: NextRequest) {
     );
   } catch (error: any) {
     console.error("Create CRM appointment error:", error);
+    if (error.code === 11000) {
+      return apiError(
+        "A scheduling conflict occurred. The stylist was just booked for this slot.",
+        "SLOT_CONFLICT",
+        409
+      );
+    }
     if (error.message?.includes("UNAUTHORIZED")) {
       return apiError("Unauthorized", "UNAUTHORIZED", 401);
     }

@@ -13,14 +13,20 @@ export interface IUser {
   updatedAt: Date;
 }
 
+export type CustomerStatus = "ACTIVE" | "INACTIVE" | "VIP" | "BLOCKED";
+export type WhatsAppConsentStatus = "CONSENTED" | "OPTED_OUT" | "PENDING";
+
 export interface ICustomer {
   _id: string;
   name: string;
   phone: string;
   email?: string;
   gender?: "FEMALE" | "MALE" | "OTHER" | "PREFER_NOT_TO_SAY";
+  address?: string;
   notes?: string;
   tags?: string[];
+  status: CustomerStatus;
+  whatsappConsent: WhatsAppConsentStatus;
   totalVisits: number;
   totalSpend: number;
   lastVisitAt?: Date;

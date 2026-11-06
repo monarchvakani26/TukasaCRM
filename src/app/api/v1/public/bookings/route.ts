@@ -3,7 +3,7 @@ import { connectToDatabase } from "@/lib/db/mongodb";
 import { Service } from "@/lib/db/models/Service";
 import { Staff } from "@/lib/db/models/Staff";
 import { Customer } from "@/lib/db/models/Customer";
-import { Appointment } from "@/lib/db/models/Appointment";
+import { Appointment, generateSlotLockTokens } from "@/lib/db/models/Appointment";
 import { CreateBookingRequestSchema } from "@/types/api";
 import { siteConfig } from "@/config/site";
 import {
@@ -239,7 +239,11 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 7. Atomic Creation
+    // 7. Atomic Creation with Discrete Slot Locks
+    const slotLocks = assignedStaffId
+      ? generateSlotLockTokens(date, assignedStaffId, startTime, endTime)
+      : [];
+
     const newAppointment = await Appointment.create({
       bookingReference,
       customerId: customer._id,
@@ -250,6 +254,7 @@ export async function POST(req: NextRequest) {
       endTime,
       startAt,
       endAt,
+      slotLocks,
       status: "CONFIRMED",
       source: "ONLINE_BOOKING",
       price: service.price,
@@ -285,11 +290,14 @@ export async function POST(req: NextRequest) {
   } catch (error: any) {
     console.error("Error creating public appointment:", error);
 
-    // Check for MongoDB unique constraint violation
+    // Check for MongoDB unique constraint violation (slotLocks or bookingReference)
     if (error.code === 11000) {
+      const isSlotConflict = error.message?.includes("slotLocks");
       return apiError(
-        "A booking collision occurred. Please retry with your selected slot.",
-        "BOOKING_COLLISION",
+        isSlotConflict
+          ? "The requested time slot has just been reserved by another client. Please pick another available slot."
+          : "A booking collision occurred. Please retry with your selected slot.",
+        "SLOT_ALREADY_BOOKED",
         409,
         undefined,
         responseHeaders

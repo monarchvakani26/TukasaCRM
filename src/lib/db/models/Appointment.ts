@@ -11,12 +11,46 @@ export interface IAppointmentDocument extends Document {
   endTime: string; // "10:45"
   startAt: Date;
   endAt: Date;
+  slotLocks: string[]; // Discrete 15-minute interval lock tokens for atomic anti-double booking
   status: AppointmentStatus;
   source: AppointmentSource;
   price: number;
   notes?: string;
   createdAt: Date;
   updatedAt: Date;
+}
+
+/**
+ * Generate discrete 15-minute slot lock tokens for a given time interval
+ * Example: 10:00 to 10:45 on 2026-11-10 for staff 123
+ * Yields: ["2026-11-10_123_10:00", "2026-11-10_123_10:15", "2026-11-10_123_10:30"]
+ */
+export function generateSlotLockTokens(
+  date: string,
+  staffId: string,
+  startTime: string,
+  endTime: string
+): string[] {
+  const [startH, startM] = startTime.split(":").map(Number);
+  const [endH, endM] = endTime.split(":").map(Number);
+
+  let currentMinutes = startH * 60 + startM;
+  const endMinutes = endH * 60 + endM;
+
+  const tokens: string[] = [];
+  const intervalMinutes = 15;
+
+  while (currentMinutes < endMinutes) {
+    const h = Math.floor(currentMinutes / 60);
+    const m = currentMinutes % 60;
+    const timeToken = `${h.toString().padStart(2, "0")}:${m
+      .toString()
+      .padStart(2, "0")}`;
+    tokens.push(`${date}_${staffId}_${timeToken}`);
+    currentMinutes += intervalMinutes;
+  }
+
+  return tokens;
 }
 
 const AppointmentSchema = new Schema<IAppointmentDocument>(
@@ -72,6 +106,10 @@ const AppointmentSchema = new Schema<IAppointmentDocument>(
       required: true,
       index: true,
     },
+    slotLocks: {
+      type: [String],
+      default: [],
+    },
     status: {
       type: String,
       enum: [
@@ -106,8 +144,19 @@ const AppointmentSchema = new Schema<IAppointmentDocument>(
   }
 );
 
-// Compound indexes for scheduling conflicts and dashboard queries
-AppointmentSchema.index({ staffId: 1, startAt: 1, endAt: 1, status: 1 });
+// Atomic anti-double-booking unique multikey index
+// Guarantees zero interval overlap for active appointments (PENDING, CONFIRMED, IN_SERVICE)
+AppointmentSchema.index(
+  { slotLocks: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      status: { $in: ["PENDING", "CONFIRMED", "IN_SERVICE"] },
+      slotLocks: { $exists: true, $gt: [] },
+    },
+  }
+);
+
 AppointmentSchema.index({ date: 1, status: 1 });
 AppointmentSchema.index({ customerId: 1, startAt: -1 });
 
@@ -116,4 +165,3 @@ export const Appointment: Model<IAppointmentDocument> =
   mongoose.model<IAppointmentDocument>("Appointment", AppointmentSchema);
 
 export default Appointment;
-

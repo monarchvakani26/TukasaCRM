@@ -15,23 +15,27 @@ const CreateCustomerSchema = z.object({
   gender: z
     .enum(["FEMALE", "MALE", "OTHER", "PREFER_NOT_TO_SAY"])
     .optional(),
+  address: z.string().max(300).optional(),
   notes: z.string().max(2000).optional(),
   tags: z.array(z.string()).optional(),
+  status: z.enum(["ACTIVE", "INACTIVE", "VIP", "BLOCKED"]).default("ACTIVE"),
+  whatsappConsent: z.enum(["CONSENTED", "OPTED_OUT", "PENDING"]).default("PENDING"),
 });
 
 export async function GET(req: NextRequest) {
   try {
-    await requireAuthUser(["OWNER", "RECEPTIONIST"]);
+    // OWNER, RECEPTIONIST and STAFF can list and search customers
+    await requireAuthUser(["OWNER", "RECEPTIONIST", "STAFF"]);
     await connectToDatabase();
 
     const { searchParams } = new URL(req.url);
     const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10));
     const limit = Math.min(
       100,
-      Math.max(1, parseInt(searchParams.get("limit") || "20", 10))
+      Math.max(1, parseInt(searchParams.get("limit") || "15", 10))
     );
     const search = searchParams.get("search")?.trim() || "";
-    const tag = searchParams.get("tag")?.trim() || "";
+    const status = searchParams.get("status")?.trim() || "";
     const sortBy = searchParams.get("sortBy") || "createdAt";
     const sortOrder = searchParams.get("order") === "asc" ? 1 : -1;
 
@@ -45,12 +49,12 @@ export async function GET(req: NextRequest) {
       ];
     }
 
-    if (tag) {
-      query.tags = tag;
+    if (status && status !== "ALL") {
+      query.status = status;
     }
 
     const sortOptions: Record<string, 1 | -1> = {};
-    if (["lastVisitAt", "totalSpend", "totalVisits", "createdAt"].includes(sortBy)) {
+    if (["lastVisitAt", "totalSpend", "totalVisits", "createdAt", "name"].includes(sortBy)) {
       sortOptions[sortBy] = sortOrder;
     } else {
       sortOptions.createdAt = -1;
@@ -73,8 +77,11 @@ export async function GET(req: NextRequest) {
       phone: c.phone,
       email: c.email || "",
       gender: c.gender || "PREFER_NOT_TO_SAY",
+      address: c.address || "",
       notes: c.notes || "",
       tags: c.tags || [],
+      status: c.status || "ACTIVE",
+      whatsappConsent: c.whatsappConsent || "PENDING",
       totalVisits: c.totalVisits || 0,
       totalSpend: c.totalSpend || 0,
       lastVisitAt: c.lastVisitAt ? c.lastVisitAt.toISOString() : null,
@@ -87,13 +94,13 @@ export async function GET(req: NextRequest) {
         page,
         limit,
         totalCount,
-        totalPages: Math.ceil(totalCount / limit),
+        totalPages: Math.ceil(totalCount / limit) || 1,
       },
     });
   } catch (error: any) {
     console.error("Customers list error:", error);
-    if (error.message?.includes("UNAUTHORIZED") || error.message?.includes("FORBIDDEN")) {
-      return apiError("Unauthorized access", "UNAUTHORIZED", 401);
+    if (error.message?.includes("UNAUTHORIZED")) {
+      return apiError("Authentication required", "UNAUTHORIZED", 401);
     }
     return apiError("Failed to fetch customers directory", "SERVER_ERROR", 500);
   }
@@ -101,6 +108,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    // Only OWNER and RECEPTIONIST can create new customers
     await requireAuthUser(["OWNER", "RECEPTIONIST"]);
     await connectToDatabase();
 
@@ -116,24 +124,25 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { name, phone, email, gender, notes, tags } = parsed.data;
+    const { name, phone, email, gender, address, notes, tags, status, whatsappConsent } = parsed.data;
     const normalizedPhone = normalizePhone(phone);
 
     if (normalizedPhone.length !== 10) {
       return apiError(
-        "Phone number must be exactly 10 digits",
+        "Please enter a valid 10-digit Indian mobile number (e.g. 9816012345)",
         "INVALID_PHONE",
         400
       );
     }
 
+    // Duplicate Phone-Number Prevention
     const existing = await Customer.findOne({ phone: normalizedPhone });
     if (existing) {
       return apiError(
-        "A customer with this mobile number already exists",
-        "CUSTOMER_EXISTS",
+        `A customer with mobile number +91 ${normalizedPhone} already exists: "${existing.name}". Duplicate profiles are not permitted.`,
+        "DUPLICATE_PHONE_NUMBER",
         409,
-        { existingId: existing._id.toString() }
+        { existingId: existing._id.toString(), existingName: existing.name }
       );
     }
 
@@ -142,8 +151,11 @@ export async function POST(req: NextRequest) {
       phone: normalizedPhone,
       email: email?.trim() || undefined,
       gender: gender || "PREFER_NOT_TO_SAY",
+      address: address?.trim() || undefined,
       notes: notes?.trim() || undefined,
-      tags: tags || ["Walk-In Client"],
+      tags: tags && tags.length > 0 ? tags : ["Salon Client"],
+      status: status || "ACTIVE",
+      whatsappConsent: whatsappConsent || "PENDING",
       totalVisits: 0,
       totalSpend: 0,
     });
@@ -153,17 +165,24 @@ export async function POST(req: NextRequest) {
         id: customer._id.toString(),
         name: customer.name,
         phone: customer.phone,
-        email: customer.email,
-        message: "Customer created successfully",
+        status: customer.status,
+        whatsappConsent: customer.whatsappConsent,
+        message: "Customer added successfully",
       },
       201
     );
   } catch (error: any) {
     console.error("Create customer error:", error);
+    if (error.code === 11000) {
+      return apiError(
+        "A customer with this mobile number already exists in the database.",
+        "DUPLICATE_PHONE_NUMBER",
+        409
+      );
+    }
     if (error.message?.includes("UNAUTHORIZED") || error.message?.includes("FORBIDDEN")) {
-      return apiError("Unauthorized access", "UNAUTHORIZED", 401);
+      return apiError("Unauthorized to add customers", "FORBIDDEN", 403);
     }
     return apiError("Failed to create customer", "SERVER_ERROR", 500);
   }
 }
-

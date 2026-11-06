@@ -1,12 +1,16 @@
 import mongoose, { Schema, Model, Document } from "mongoose";
+import { CustomerStatus, WhatsAppConsentStatus } from "@/types/models";
 
 export interface ICustomerDocument extends Document {
   name: string;
   phone: string;
   email?: string;
   gender?: "FEMALE" | "MALE" | "OTHER" | "PREFER_NOT_TO_SAY";
+  address?: string;
   notes?: string;
   tags: string[];
+  status: CustomerStatus;
+  whatsappConsent: WhatsAppConsentStatus;
   totalVisits: number;
   totalSpend: number;
   lastVisitAt?: Date;
@@ -41,6 +45,11 @@ const CustomerSchema = new Schema<ICustomerDocument>(
       enum: ["FEMALE", "MALE", "OTHER", "PREFER_NOT_TO_SAY"],
       default: "PREFER_NOT_TO_SAY",
     },
+    address: {
+      type: String,
+      maxlength: [300, "Address cannot exceed 300 characters"],
+      trim: true,
+    },
     notes: {
       type: String,
       maxlength: [2000, "Notes cannot exceed 2000 characters"],
@@ -48,6 +57,18 @@ const CustomerSchema = new Schema<ICustomerDocument>(
     tags: {
       type: [String],
       default: [],
+      index: true,
+    },
+    status: {
+      type: String,
+      enum: ["ACTIVE", "INACTIVE", "VIP", "BLOCKED"],
+      default: "ACTIVE",
+      index: true,
+    },
+    whatsappConsent: {
+      type: String,
+      enum: ["CONSENTED", "OPTED_OUT", "PENDING"],
+      default: "PENDING",
       index: true,
     },
     totalVisits: {
@@ -79,4 +100,3 @@ export const Customer: Model<ICustomerDocument> =
   mongoose.model<ICustomerDocument>("Customer", CustomerSchema);
 
 export default Customer;
-

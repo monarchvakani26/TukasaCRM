@@ -9,9 +9,11 @@
     "lint": "next lint",
     "type-check": "tsc --noEmit",
     "seed:admin": "tsx src/scripts/seed-owner.ts",
-    "seed:data": "tsx src/scripts/seed-sample-data.ts"
+    "seed:data": "tsx src/scripts/seed-sample-data.ts",
+    "test:concurrency": "tsx src/scripts/test-concurrency.ts"
   },
   "dependencies": {
+    "@react-pdf/renderer": "^4.9.0",
     "bcryptjs": "^2.4.3",
     "clsx": "^2.1.1",
     "lucide-react": "^0.460.0",
