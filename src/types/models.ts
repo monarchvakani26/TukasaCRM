@@ -1,0 +1,134 @@
+export type UserRole = "OWNER" | "RECEPTIONIST" | "STAFF";
+export type UserStatus = "ACTIVE" | "INACTIVE";
+
+export interface IUser {
+  _id: string;
+  name: string;
+  email: string;
+  phone?: string;
+  passwordHash: string;
+  role: UserRole;
+  status: UserStatus;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface ICustomer {
+  _id: string;
+  name: string;
+  phone: string;
+  email?: string;
+  gender?: "FEMALE" | "MALE" | "OTHER" | "PREFER_NOT_TO_SAY";
+  notes?: string;
+  tags?: string[];
+  totalVisits: number;
+  totalSpend: number;
+  lastVisitAt?: Date;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export type ServiceCategory =
+  | "HAIRCUT"
+  | "HAIR_COLOR"
+  | "HAIR_SPA"
+  | "FACIAL_SKINCARE"
+  | "NAILS"
+  | "MAKEUP_BRIDAL"
+  | "MASSAGE_BODY"
+  | "WAXING_THREADING"
+  | "OTHER";
+
+export interface IService {
+  _id: string;
+  name: string;
+  category: ServiceCategory;
+  durationMinutes: number;
+  bufferTimeMinutes: number;
+  price: number;
+  description?: string;
+  isActive: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface IWorkingHoursDay {
+  day: number; // 0 = Sunday, 1 = Monday, ..., 6 = Saturday
+  isAvailable: boolean;
+  startTime: string; // "10:00"
+  endTime: string; // "19:00"
+}
+
+export interface IStaff {
+  _id: string;
+  userId?: string;
+  name: string;
+  phone: string;
+  email?: string;
+  role: string;
+  specialties: string[]; // Service IDs
+  workingHours: IWorkingHoursDay[];
+  isActive: boolean;
+  colorCode?: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export type AppointmentStatus =
+  | "PENDING"
+  | "CONFIRMED"
+  | "IN_SERVICE"
+  | "COMPLETED"
+  | "CANCELLED"
+  | "NO_SHOW";
+
+export type AppointmentSource = "ONLINE_BOOKING" | "WALK_IN" | "PHONE_BOOKING";
+
+export interface IAppointment {
+  _id: string;
+  bookingReference: string;
+  customerId: string;
+  serviceId: string;
+  staffId?: string;
+  date: string; // "YYYY-MM-DD"
+  startTime: string; // "10:00"
+  endTime: string; // "10:45"
+  startAt: Date;
+  endAt: Date;
+  status: AppointmentStatus;
+  source: AppointmentSource;
+  price: number;
+  notes?: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface IInvoiceItem {
+  description: string;
+  serviceId?: string;
+  quantity: number;
+  unitPrice: number;
+  amount: number;
+}
+
+export type PaymentStatus = "PENDING" | "PAID" | "PARTIAL" | "REFUNDED";
+export type PaymentMethod = "UPI" | "CASH" | "CARD" | "ONLINE";
+
+export interface IInvoice {
+  _id: string;
+  invoiceNumber: string;
+  appointmentId?: string;
+  customerId: string;
+  items: IInvoiceItem[];
+  subtotal: number;
+  discount: number;
+  tax: number;
+  total: number;
+  paymentStatus: PaymentStatus;
+  paymentMethod?: PaymentMethod;
+  notes?: string;
+  paidAt?: Date;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
