@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { env } from "@/config/env";
-import { rateLimit, getClientIp } from "./rate-limit";
+import { rateLimit, rateLimitAsync, getClientIp } from "./rate-limit";
 
 /**
  * Build CORS headers based on allowed origins configuration
@@ -49,6 +49,30 @@ export function checkRateLimit(
 ) {
   const ip = getClientIp(req);
   const result = rateLimit(ip, { limit, windowMs });
+
+  const headers: Record<string, string> = {
+    "X-RateLimit-Limit": result.limit.toString(),
+    "X-RateLimit-Remaining": result.remaining.toString(),
+    "X-RateLimit-Reset": result.reset.toString(),
+  };
+
+  return {
+    isAllowed: result.success,
+    headers,
+  };
+}
+
+/**
+ * Guard endpoint with distributed MongoDB TTL Token Bucket rate limiting
+ * (Shared across multi-process Node.js clusters on Hostinger/VPS)
+ */
+export async function checkRateLimitAsync(
+  req: Request,
+  limit: number = 60,
+  windowMs: number = 60 * 1000
+) {
+  const ip = getClientIp(req);
+  const result = await rateLimitAsync(ip, { limit, windowMs });
 
   const headers: Record<string, string> = {
     "X-RateLimit-Limit": result.limit.toString(),

@@ -76,28 +76,48 @@ export async function POST(req: NextRequest) {
             const existingLog = await WhatsAppMessageLog.findOne({ metaMessageId: metaId });
 
             if (existingLog) {
-              if (statusStr === "sent" && existingLog.status === "QUEUED") {
+              const currentStatus = existingLog.status;
+
+              // Anti-regression state machine: never regress from READ or DELIVERED to lower states
+              if (statusStr === "sent" && currentStatus === "QUEUED") {
                 existingLog.status = "SENT";
                 existingLog.sentAt = timestamp;
+                await existingLog.save();
               } else if (statusStr === "delivered") {
-                existingLog.status = "DELIVERED";
-                existingLog.deliveredAt = timestamp;
+                // If message is already marked READ, keep READ but record deliveredAt if missing
+                if (currentStatus === "QUEUED" || currentStatus === "SENT") {
+                  existingLog.status = "DELIVERED";
+                  existingLog.deliveredAt = timestamp;
+                  await existingLog.save();
+                } else if (currentStatus === "READ" && !existingLog.deliveredAt) {
+                  existingLog.deliveredAt = timestamp;
+                  await existingLog.save();
+                }
               } else if (statusStr === "read") {
-                existingLog.status = "READ";
-                existingLog.readAt = timestamp;
+                if (currentStatus !== "READ") {
+                  existingLog.status = "READ";
+                  existingLog.readAt = timestamp;
+                  if (!existingLog.deliveredAt) existingLog.deliveredAt = timestamp;
+                  await existingLog.save();
+                }
               } else if (statusStr === "failed") {
-                existingLog.status = "FAILED";
-                existingLog.failedAt = timestamp;
-                const err = st.errors?.[0];
-                if (err) {
-                  existingLog.error = {
-                    code: String(err.code || "DELIVERY_FAILED"),
-                    message: err.title || err.message || "Message delivery failed",
-                    details: err,
-                  };
+                // Cannot mark as failed if message was already confirmed delivered or read
+                if (currentStatus !== "DELIVERED" && currentStatus !== "READ") {
+                  existingLog.status = "FAILED";
+                  existingLog.failedAt = timestamp;
+                  const err = st.errors?.[0];
+                  if (err) {
+                    existingLog.error = {
+                      code: String(err.code || "DELIVERY_FAILED"),
+                      message: err.title || err.message || "Message delivery failed",
+                      details: err,
+                    };
+                  }
+                  await existingLog.save();
                 }
               }
-              await existingLog.save();
+            } else {
+              console.log(`[WhatsApp Webhook] Status event for untracked messageId: ${metaId}`);
             }
           }
         }

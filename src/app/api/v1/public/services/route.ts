@@ -6,7 +6,7 @@ import {
   apiError,
   getCorsHeaders,
   handleOptions,
-  checkRateLimit,
+  checkRateLimitAsync,
 } from "@/lib/api-response";
 
 export const dynamic = "force-dynamic";
@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
   const corsHeaders = getCorsHeaders(req);
 
   // Rate limit: 100 requests per minute
-  const rl = checkRateLimit(req, 100, 60 * 1000);
+  const rl = await checkRateLimitAsync(req, 100, 60 * 1000);
   const responseHeaders = { ...corsHeaders, ...rl.headers };
 
   if (!rl.isAllowed) {

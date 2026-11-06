@@ -15,7 +15,7 @@ import {
   apiError,
   getCorsHeaders,
   handleOptions,
-  checkRateLimit,
+  checkRateLimitAsync,
 } from "@/lib/api-response";
 
 export async function OPTIONS(req: NextRequest) {
@@ -36,8 +36,8 @@ function minutesToTime(minutes: number): string {
 export async function POST(req: NextRequest) {
   const corsHeaders = getCorsHeaders(req);
 
-  // Rate limit: 20 bookings per 15 minutes per IP
-  const rl = checkRateLimit(req, 20, 15 * 60 * 1000);
+  // Rate limit: 20 bookings per 15 minutes per IP (Shared distributed MongoDB Token Bucket)
+  const rl = await checkRateLimitAsync(req, 20, 15 * 60 * 1000);
   const responseHeaders = { ...corsHeaders, ...rl.headers };
 
   if (!rl.isAllowed) {

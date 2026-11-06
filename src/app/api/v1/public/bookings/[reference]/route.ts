@@ -10,7 +10,7 @@ import {
   apiError,
   getCorsHeaders,
   handleOptions,
-  checkRateLimit,
+  checkRateLimitAsync,
 } from "@/lib/api-response";
 
 export async function OPTIONS(req: NextRequest) {
@@ -22,7 +22,7 @@ export async function GET(
   { params }: { params: { reference: string } }
 ) {
   const corsHeaders = getCorsHeaders(req);
-  const rl = checkRateLimit(req, 60, 60 * 1000);
+  const rl = await checkRateLimitAsync(req, 60, 60 * 1000);
   const responseHeaders = { ...corsHeaders, ...rl.headers };
 
   if (!rl.isAllowed) {

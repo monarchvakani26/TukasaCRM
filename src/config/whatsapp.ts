@@ -12,6 +12,7 @@ export interface WhatsAppConfig {
   appSecret?: string;
   webhookVerifyToken?: string;
   isSimulationMode: boolean;
+  configurationError?: string | null;
 }
 
 export function getWhatsAppConfig(): WhatsAppConfig {
@@ -21,10 +22,27 @@ export function getWhatsAppConfig(): WhatsAppConfig {
   const appSecret = process.env.WHATSAPP_APP_SECRET?.trim();
   const webhookVerifyToken = process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN?.trim();
 
-  // If explicit simulation flag is set, or if critical credentials are missing, run in simulation mode
-  const explicitSim = process.env.WHATSAPP_SIMULATION_MODE?.toLowerCase() === "true";
-  const isSimulationMode =
-    explicitSim || !token || !phoneNumberId || process.env.NODE_ENV !== "production";
+  const isProduction = process.env.NODE_ENV === "production";
+  const explicitSimEnv = process.env.WHATSAPP_SIMULATION_MODE?.trim().toLowerCase();
+
+  let isSimulationMode: boolean;
+  if (explicitSimEnv === "true") {
+    isSimulationMode = true;
+  } else if (explicitSimEnv === "false") {
+    isSimulationMode = false;
+  } else {
+    // Default: only simulate in local dev; production defaults to live Meta API
+    isSimulationMode = !isProduction;
+  }
+
+  // Detect missing production credentials - NEVER silently simulate in production
+  let configurationError: string | null = null;
+  if (!isSimulationMode) {
+    if (!token || !phoneNumberId) {
+      configurationError =
+        "Missing required Meta WhatsApp credentials (WHATSAPP_TOKEN and WHATSAPP_PHONE_NUMBER_ID) in live mode.";
+    }
+  }
 
   return {
     apiVersion: "v21.0",
@@ -35,6 +53,7 @@ export function getWhatsAppConfig(): WhatsAppConfig {
     appSecret,
     webhookVerifyToken,
     isSimulationMode,
+    configurationError,
   };
 }
 
@@ -48,6 +67,7 @@ export function getSafeWhatsAppStatus() {
   return {
     isConfigured: Boolean(config.token && config.phoneNumberId),
     isSimulationMode: config.isSimulationMode,
+    configurationError: config.configurationError || null,
     apiVersion: config.apiVersion,
     phoneNumberId: config.phoneNumberId
       ? `${config.phoneNumberId.slice(0, 4)}...${config.phoneNumberId.slice(-4)}`
@@ -60,4 +80,3 @@ export function getSafeWhatsAppStatus() {
     webhookEndpoint: "/api/webhooks/whatsapp",
   };
 }
-

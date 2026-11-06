@@ -16,6 +16,9 @@ export interface IAppointmentDocument extends Document {
   source: AppointmentSource;
   price: number;
   notes?: string;
+  confirmationSentAt?: Date;
+  reminderSentAt?: Date;
+  followupSentAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -137,6 +140,15 @@ const AppointmentSchema = new Schema<IAppointmentDocument>(
     notes: {
       type: String,
       maxlength: [1000, "Notes cannot exceed 1000 characters"],
+    },
+    confirmationSentAt: {
+      type: Date,
+    },
+    reminderSentAt: {
+      type: Date,
+    },
+    followupSentAt: {
+      type: Date,
     },
   },
   {

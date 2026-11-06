@@ -31,6 +31,7 @@ export interface SendTemplateOptions {
   invoiceId?: string;
   idempotencyKey?: string;
   bypassConsentCheck?: boolean; // Only for explicit operational test messages
+  messageCategory?: "TRANSACTIONAL" | "MARKETING";
 }
 
 export interface WhatsAppSendResult {
@@ -76,13 +77,15 @@ export async function sendWhatsAppTemplateMessage(
   let customerDoc: any = null;
   if (options.customerId) {
     customerDoc = await Customer.findById(options.customerId);
-  } else {
+  } else if (normalized10) {
     customerDoc = await Customer.findOne({ phone: normalized10 });
   }
 
+  const category = options.messageCategory || "TRANSACTIONAL";
+
   if (customerDoc && !options.bypassConsentCheck) {
+    // Rule A: OPTED_OUT strictly blocks ALL messages under Tukasa policy
     if (customerDoc.whatsappConsent === "OPTED_OUT") {
-      // Record failed log due to opted-out consent
       const blockedLog = await WhatsAppMessageLog.create({
         recipientPhone: formattedPhone,
         customerId: customerDoc._id,
@@ -110,6 +113,34 @@ export async function sendWhatsAppTemplateMessage(
         error: "Customer has opted out of WhatsApp communications",
       };
     }
+
+    // Rule B: MARKETING messages strictly require explicit CONSENTED status (PENDING is blocked)
+    if (category === "MARKETING" && customerDoc.whatsappConsent !== "CONSENTED") {
+      const blockedLog = await WhatsAppMessageLog.create({
+        recipientPhone: formattedPhone,
+        customerId: customerDoc._id,
+        direction: "OUTBOUND",
+        messageType: "TEMPLATE",
+        templateName: options.templateName,
+        templateLanguage: options.languageCode || "en",
+        parameters: options.parameters,
+        status: "FAILED",
+        error: {
+          code: "MARKETING_CONSENT_REQUIRED",
+          message: "Promotional messages require explicit customer consent (PENDING status is not eligible)",
+        },
+        idempotencyKey: options.idempotencyKey,
+        failedAt: new Date(),
+      });
+
+      return {
+        success: false,
+        messageId: blockedLog._id.toString(),
+        status: "FAILED",
+        isSimulated: config.isSimulationMode,
+        error: "Promotional messaging requires explicit opt-in consent",
+      };
+    }
   }
 
   // 3. Build Template Payload
@@ -119,23 +150,64 @@ export async function sendWhatsAppTemplateMessage(
     options.languageCode || "en"
   );
 
-  // 4. Create initial Message Log in QUEUED state
-  const messageLog = await WhatsAppMessageLog.create({
-    recipientPhone: formattedPhone,
-    customerId: customerDoc?._id || options.customerId,
-    appointmentId: options.appointmentId,
-    invoiceId: options.invoiceId,
-    direction: "OUTBOUND",
-    messageType: "TEMPLATE",
-    templateName: options.templateName,
-    templateLanguage: options.languageCode || "en",
-    parameters: options.parameters,
-    status: "QUEUED",
-    idempotencyKey: options.idempotencyKey,
-  });
+  // 4. Concurrency-Safe Atomic Initial Log Reservation
+  let messageLog: any;
+  try {
+    messageLog = await WhatsAppMessageLog.create({
+      recipientPhone: formattedPhone,
+      customerId: customerDoc?._id || options.customerId,
+      appointmentId: options.appointmentId,
+      invoiceId: options.invoiceId,
+      direction: "OUTBOUND",
+      messageType: "TEMPLATE",
+      templateName: options.templateName,
+      templateLanguage: options.languageCode || "en",
+      parameters: options.parameters,
+      status: "QUEUED",
+      idempotencyKey: options.idempotencyKey,
+    });
+  } catch (err: any) {
+    // Handle concurrent execution race: another thread created document with same idempotencyKey
+    if (err.code === 11000 && options.idempotencyKey) {
+      const existing = await WhatsAppMessageLog.findOne({
+        idempotencyKey: options.idempotencyKey,
+      });
+      if (existing) {
+        return {
+          success: existing.status !== "FAILED",
+          messageId: existing._id.toString(),
+          metaMessageId: existing.metaMessageId,
+          status: existing.status as any,
+          isSimulated: config.isSimulationMode,
+          error: existing.error?.message,
+        };
+      }
+    }
+    throw err;
+  }
 
-  // 5. Simulation Mode Dispatch (Offline / Dev fallback)
-  if (config.isSimulationMode || !config.token || !config.phoneNumberId) {
+  // 5. Verification of Production Credentials vs Simulation Mode
+  if (!config.isSimulationMode) {
+    if (!config.token || !config.phoneNumberId) {
+      messageLog.status = "FAILED";
+      messageLog.failedAt = new Date();
+      messageLog.error = {
+        code: "WHATSAPP_CONFIG_ERROR",
+        message:
+          "Missing Meta WhatsApp credentials (WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID) in live mode. Never silently simulate in production.",
+      };
+      await messageLog.save();
+
+      return {
+        success: false,
+        messageId: messageLog._id.toString(),
+        status: "FAILED",
+        isSimulated: false,
+        error: "Meta WhatsApp credentials are not configured in live environment",
+      };
+    }
+  } else {
+    // Explicit Simulation Mode Dispatch (Offline / Dev fallback)
     const simMetaId = `wamid.sim_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
     messageLog.metaMessageId = simMetaId;
     messageLog.status = "SENT";

@@ -9,7 +9,7 @@ import {
   apiError,
   getCorsHeaders,
   handleOptions,
-  checkRateLimit,
+  checkRateLimitAsync,
 } from "@/lib/api-response";
 
 export const dynamic = "force-dynamic";
@@ -33,7 +33,7 @@ function minutesToTime(minutes: number): string {
 
 export async function GET(req: NextRequest) {
   const corsHeaders = getCorsHeaders(req);
-  const rl = checkRateLimit(req, 60, 60 * 1000);
+  const rl = await checkRateLimitAsync(req, 60, 60 * 1000);
   const responseHeaders = { ...corsHeaders, ...rl.headers };
 
   if (!rl.isAllowed) {

@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { requireAuthUser } from "@/lib/auth/permissions";
 import { retryWhatsAppMessage } from "@/lib/whatsapp/client";
-import { apiSuccess, apiError } from "@/lib/api-response";
+import { apiSuccess, apiError, checkRateLimitAsync } from "@/lib/api-response";
 import { z } from "zod";
 
 export const dynamic = "force-dynamic";
@@ -12,7 +12,19 @@ const RetrySchema = z.object({
 
 export async function POST(req: NextRequest) {
   try {
-    await requireAuthUser(["OWNER", "RECEPTIONIST"]);
+    const user = await requireAuthUser(["OWNER", "RECEPTIONIST"]);
+
+    // Rate limit: 15 retries per minute per user/IP
+    const rl = await checkRateLimitAsync(req, 15, 60 * 1000);
+    if (!rl.isAllowed) {
+      return apiError(
+        "WhatsApp retry limit reached (15/min). Please wait a moment.",
+        "RATE_LIMIT_EXCEEDED",
+        429,
+        undefined,
+        rl.headers
+      );
+    }
 
     const body = await req.json();
     const parsed = RetrySchema.safeParse(body);

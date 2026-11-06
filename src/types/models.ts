@@ -108,6 +108,9 @@ export interface IAppointment {
   source: AppointmentSource;
   price: number;
   notes?: string;
+  confirmationSentAt?: Date;
+  reminderSentAt?: Date;
+  followupSentAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }

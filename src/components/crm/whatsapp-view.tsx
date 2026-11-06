@@ -30,6 +30,7 @@ interface WhatsAppStatusData {
   status: {
     isConfigured: boolean;
     isSimulationMode: boolean;
+    configurationError?: string | null;
     apiVersion: string;
     phoneNumberId: string | null;
     businessAccountId: string | null;
@@ -273,6 +274,14 @@ export function WhatsAppView({ userRole }: { userRole?: string }) {
       {/* Meta API Connection Health Banner */}
       {statusData && (
         <Card className="border-border/80 shadow-xs overflow-hidden">
+          {statusData.status.configurationError && (
+            <div className="bg-rose-500/15 border-b border-rose-500/30 px-5 py-3 text-xs text-rose-800 flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 text-rose-600 shrink-0" />
+              <span className="font-semibold">
+                Configuration Error: {statusData.status.configurationError}
+              </span>
+            </div>
+          )}
           <div className="bg-muted/40 px-5 py-3.5 border-b border-border flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
               <span className="relative flex h-2.5 w-2.5">
