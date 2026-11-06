@@ -17,6 +17,11 @@ import {
   handleOptions,
   checkRateLimitAsync,
 } from "@/lib/api-response";
+import { sendWhatsAppTemplateMessage } from "@/lib/whatsapp/client";
+import {
+  scheduleAppointmentReminder,
+  formatKolkataDateTime,
+} from "@/lib/whatsapp/scheduler";
 
 export async function OPTIONS(req: NextRequest) {
   return handleOptions(req);
@@ -261,7 +266,38 @@ export async function POST(req: NextRequest) {
       notes: notes?.trim() || undefined,
     });
 
-    // 8. Safe Public Response (No PII Leakage)
+    // 8. Non-blocking WhatsApp booking confirmation & 24h reminder scheduling
+    const { dateStr, timeStr } = formatKolkataDateTime(newAppointment.startAt);
+    sendWhatsAppTemplateMessage({
+      recipientPhone: customer.phone,
+      templateName: "appointment_confirmation",
+      customerId: customer._id.toString(),
+      appointmentId: newAppointment._id.toString(),
+      idempotencyKey: `confirm_${newAppointment.bookingReference}`,
+      parameters: {
+        customerName: customer.name || "Customer",
+        serviceName: service.name,
+        date: dateStr,
+        time: timeStr,
+        staffName: assignedStaffName,
+        bookingReference: newAppointment.bookingReference,
+      },
+    })
+      .then((res) => {
+        if (res.success) {
+          Appointment.updateOne(
+            { _id: newAppointment._id },
+            { $set: { confirmationSentAt: new Date() } }
+          ).catch((e) => console.error("Error updating confirmationSentAt:", e));
+        }
+      })
+      .catch((err) => console.error("Non-blocking confirmation error:", err));
+
+    scheduleAppointmentReminder(newAppointment._id).catch((err) =>
+      console.error("Non-blocking reminder schedule error:", err)
+    );
+
+    // 9. Safe Public Response (No PII Leakage)
     // Only return safe reference, service summary, and masked/clean confirmation
     const confirmationData = {
       bookingReference: newAppointment.bookingReference,

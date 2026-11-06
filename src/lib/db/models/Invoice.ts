@@ -1,4 +1,5 @@
 import mongoose, { Schema, Model, Document } from "mongoose";
+import crypto from "crypto";
 import {
   IInvoiceItem,
   PaymentStatus,
@@ -26,6 +27,8 @@ export interface IInvoiceDocument extends Document {
   payments: IInvoicePayment[];
   auditLog: IInvoiceAudit[];
   notes?: string;
+  secureAccessToken: string;
+  receiptSentAt?: Date;
   paidAt?: Date;
   createdAt: Date;
   updatedAt: Date;
@@ -206,6 +209,15 @@ const InvoiceSchema = new Schema<IInvoiceDocument>(
       type: String,
       maxlength: [1000, "Notes cannot exceed 1000 characters"],
     },
+    secureAccessToken: {
+      type: String,
+      unique: true,
+      index: true,
+      default: () => crypto.randomBytes(24).toString("hex"),
+    },
+    receiptSentAt: {
+      type: Date,
+    },
     paidAt: {
       type: Date,
     },
@@ -221,10 +233,6 @@ InvoiceSchema.index(
   {
     unique: true,
     sparse: true,
-    partialFilterExpression: {
-      appointmentId: { $exists: true },
-      paymentStatus: { $ne: "REFUNDED" },
-    },
   }
 );
 

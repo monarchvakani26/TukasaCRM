@@ -2,8 +2,16 @@ import { NextRequest } from "next/server";
 import { connectToDatabase } from "@/lib/db/mongodb";
 import { Appointment } from "@/lib/db/models/Appointment";
 import { Customer } from "@/lib/db/models/Customer";
+import { Service } from "@/lib/db/models/Service";
 import { requireAuthUser } from "@/lib/auth/permissions";
 import { apiSuccess, apiError } from "@/lib/api-response";
+import { sendWhatsAppTemplateMessage } from "@/lib/whatsapp/client";
+import {
+  cancelAppointmentReminders,
+  scheduleAppointmentReminder,
+  scheduleServiceFollowup,
+  formatKolkataDateTime,
+} from "@/lib/whatsapp/scheduler";
 import { z } from "zod";
 
 const UpdateStatusSchema = z.object({
@@ -50,9 +58,15 @@ export async function PATCH(
 
     const previousStatus = appointment.status;
     appointment.status = status;
+
+    // If cancelled, clear slot locks to free the time interval
+    if (status === "CANCELLED" || status === "NO_SHOW") {
+      appointment.slotLocks = [];
+    }
+
     await appointment.save();
 
-    // If transitioned to COMPLETED, update customer's visit count and lifetime spend
+    // 1. If transitioned to COMPLETED, update customer's visit count and lifetime spend & schedule followup
     if (status === "COMPLETED" && previousStatus !== "COMPLETED") {
       await Customer.updateOne(
         { _id: appointment.customerId },
@@ -66,6 +80,52 @@ export async function PATCH(
           },
         }
       );
+
+      // Invalidate reminder & schedule post-service followup
+      cancelAppointmentReminders(appointment._id).catch((e) =>
+        console.error("Error cancelling reminders on complete:", e)
+      );
+      scheduleServiceFollowup(appointment._id, 2).catch((e) =>
+        console.error("Error scheduling followup:", e)
+      );
+    }
+
+    // 2. If transitioned to CANCELLED, cancel scheduled reminders and send cancellation notification
+    if (status === "CANCELLED" && previousStatus !== "CANCELLED") {
+      cancelAppointmentReminders(appointment._id).catch((e) =>
+        console.error("Error cancelling reminders on cancellation:", e)
+      );
+
+      // Non-blocking cancellation template dispatch
+      Promise.all([
+        Customer.findById(appointment.customerId),
+        Service.findById(appointment.serviceId),
+      ])
+        .then(([custDoc, serviceDoc]) => {
+          if (!custDoc || !custDoc.phone) return;
+
+          const { dateStr, timeStr } = formatKolkataDateTime(appointment.startAt);
+
+          sendWhatsAppTemplateMessage({
+            recipientPhone: custDoc.phone,
+            templateName: "appointment_cancellation",
+            customerId: custDoc._id.toString(),
+            appointmentId: appointment._id.toString(),
+            idempotencyKey: `cancel_${appointment.bookingReference}_${Date.now()}`,
+            parameters: {
+              customerName: custDoc.name || "Customer",
+              serviceName: serviceDoc?.name || "Salon Treatment",
+              date: dateStr,
+              time: timeStr,
+              bookingReference: appointment.bookingReference,
+            },
+          }).catch((e) =>
+            console.error("Non-blocking cancellation WhatsApp error:", e)
+          );
+        })
+        .catch((e) =>
+          console.error("Error loading models for cancellation WhatsApp:", e)
+        );
     }
 
     return apiSuccess({

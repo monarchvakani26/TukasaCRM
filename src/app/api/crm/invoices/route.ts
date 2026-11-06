@@ -9,6 +9,7 @@ import { requireAuthUser } from "@/lib/auth/permissions";
 import { apiSuccess, apiError } from "@/lib/api-response";
 import { normalizePhone } from "@/lib/utils";
 import { calculateInvoiceFinancials } from "@/lib/money";
+import { sendWhatsAppTemplateMessage } from "@/lib/whatsapp/client";
 import { z } from "zod";
 
 export const dynamic = "force-dynamic";
@@ -32,6 +33,7 @@ const CreateInvoiceSchema = z.object({
   paidAmount: z.number().min(0).default(0),
   paymentMethod: z.enum(["UPI", "CASH", "CARD", "ONLINE"]).optional(),
   notes: z.string().max(1000).optional(),
+  sendWhatsAppReceipt: z.boolean().optional().default(false),
 });
 
 export async function GET(req: NextRequest) {
@@ -141,6 +143,8 @@ export async function GET(req: NextRequest) {
         paymentMethod: inv.paymentMethod || (inv.payments?.[0]?.method) || "UNSPECIFIED",
         payments: inv.payments || [],
         paidAt: inv.paidAt ? inv.paidAt.toISOString() : null,
+        receiptSentAt: inv.receiptSentAt ? inv.receiptSentAt.toISOString() : null,
+        secureAccessToken: inv.secureAccessToken || null,
         notes: inv.notes || "",
         createdAt: inv.createdAt.toISOString(),
       };
@@ -342,6 +346,39 @@ export async function POST(req: NextRequest) {
     if (appointmentDoc && appointmentDoc.status !== "COMPLETED") {
       appointmentDoc.status = "COMPLETED";
       await appointmentDoc.save();
+    }
+
+    // 8. Non-blocking WhatsApp Invoice Receipt Delivery
+    if (parsed.data.sendWhatsAppReceipt) {
+      Customer.findById(resolvedCustomerId)
+        .then((custDoc) => {
+          if (!custDoc || !custDoc.phone) return;
+
+          sendWhatsAppTemplateMessage({
+            recipientPhone: custDoc.phone,
+            templateName: "invoice_receipt",
+            customerId: custDoc._id.toString(),
+            invoiceId: newInvoice._id.toString(),
+            idempotencyKey: `receipt_${newInvoice.invoiceNumber}`,
+            parameters: {
+              customerName: custDoc.name || "Customer",
+              invoiceNumber: newInvoice.invoiceNumber,
+              totalAmount: newInvoice.total,
+              paymentMode: newInvoice.paymentMethod || "UPI",
+              balanceAmount: newInvoice.balanceAmount,
+            },
+          })
+            .then((res) => {
+              if (res.success) {
+                Invoice.updateOne(
+                  { _id: newInvoice._id },
+                  { $set: { receiptSentAt: new Date() } }
+                ).catch((e) => console.error("Error updating receiptSentAt:", e));
+              }
+            })
+            .catch((e) => console.error("Non-blocking receipt send error:", e));
+        })
+        .catch((e) => console.error("Error finding customer for receipt WhatsApp:", e));
     }
 
     return apiSuccess(

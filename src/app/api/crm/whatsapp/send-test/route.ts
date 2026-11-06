@@ -16,6 +16,8 @@ const SendTestSchema = z.object({
     "appointment_reminder",
     "invoice_receipt",
     "service_followup",
+    "appointment_cancellation",
+    "appointment_reschedule",
   ]),
 });
 
@@ -77,10 +79,26 @@ export async function POST(req: NextRequest) {
         paymentMode: "UPI",
         balanceAmount: 0,
       };
-    } else {
+    } else if (templateName === "service_followup") {
       sampleParams = {
         customerName: "Valued Guest",
         serviceName: "Organic Hair Treatment",
+      };
+    } else if (templateName === "appointment_cancellation") {
+      sampleParams = {
+        customerName: "Valued Guest",
+        serviceName: "Tukasa Hair Spa & Styling",
+        date: "Today",
+        time: "11:30 AM",
+        bookingReference: "TK-SAMPLE-123",
+      };
+    } else if (templateName === "appointment_reschedule") {
+      sampleParams = {
+        customerName: "Valued Guest",
+        serviceName: "Tukasa Hair Spa & Styling",
+        newDate: "Tomorrow",
+        newTime: "03:00 PM",
+        bookingReference: "TK-SAMPLE-123",
       };
     }
 

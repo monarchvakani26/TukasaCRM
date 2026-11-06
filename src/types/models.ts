@@ -161,7 +161,42 @@ export interface IInvoice {
   payments: IInvoicePayment[];
   auditLog: IInvoiceAudit[];
   notes?: string;
+  secureAccessToken?: string;
+  receiptSentAt?: Date;
   paidAt?: Date;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export type WhatsAppJobType =
+  | "APPOINTMENT_REMINDER"
+  | "SERVICE_FOLLOWUP"
+  | "INVOICE_RECEIPT";
+
+export type WhatsAppJobStatus =
+  | "PENDING"
+  | "PROCESSING"
+  | "COMPLETED"
+  | "FAILED"
+  | "CANCELLED";
+
+export interface IWhatsAppScheduledJob {
+  _id: string;
+  jobType: WhatsAppJobType;
+  appointmentId?: string;
+  customerId: string;
+  invoiceId?: string;
+  recipientPhone: string;
+  scheduledFor: Date;
+  status: WhatsAppJobStatus;
+  lockedAt?: Date;
+  lockedBy?: string;
+  attempts: number;
+  maxAttempts: number;
+  lastError?: string;
+  metadata?: Record<string, any>;
+  idempotencyKey?: string;
+  executedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }

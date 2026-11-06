@@ -90,10 +90,31 @@ export function WhatsAppView({ userRole }: { userRole?: string }) {
   const [showTestModal, setShowTestModal] = useState(false);
   const [testPhone, setTestPhone] = useState("");
   const [testTemplate, setTestTemplate] = useState<
-    "appointment_confirmation" | "appointment_reminder" | "invoice_receipt" | "service_followup"
+    | "appointment_confirmation"
+    | "appointment_reminder"
+    | "invoice_receipt"
+    | "service_followup"
+    | "appointment_cancellation"
+    | "appointment_reschedule"
   >("appointment_confirmation");
   const [isSendingTest, setIsSendingTest] = useState(false);
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
+
+  // Tab & Scheduled Queue State
+  const [activeTab, setActiveTab] = useState<"LOGS" | "QUEUE">("LOGS");
+  const [scheduledJobs, setScheduledJobs] = useState<any[]>([]);
+  const [jobCounts, setJobCounts] = useState({
+    PENDING: 0,
+    PROCESSING: 0,
+    COMPLETED: 0,
+    FAILED: 0,
+    CANCELLED: 0,
+  });
+  const [isLoadingJobs, setIsLoadingJobs] = useState(false);
+  const [isProcessingQueue, setIsProcessingQueue] = useState(false);
+  const [jobStatusFilter, setJobStatusFilter] = useState("ALL");
+  const [jobsPage, setJobsPage] = useState(1);
+  const [jobsTotalPages, setJobsTotalPages] = useState(1);
 
   // Error Details Modal
   const [selectedError, setSelectedError] = useState<{
@@ -145,9 +166,64 @@ export function WhatsAppView({ userRole }: { userRole?: string }) {
     [search, statusFilter, directionFilter]
   );
 
+  const fetchJobs = useCallback(
+    async (page = 1) => {
+      try {
+        setIsLoadingJobs(true);
+        const params = new URLSearchParams({
+          page: page.toString(),
+          limit: "15",
+          status: jobStatusFilter,
+        });
+        const res = await fetch(`/api/crm/whatsapp/jobs?${params.toString()}`);
+        const json = await res.json();
+        if (json.success && json.data) {
+          setScheduledJobs(json.data.jobs);
+          setJobCounts(json.data.counts);
+          setJobsTotalPages(json.data.pagination.totalPages);
+          setJobsPage(page);
+        }
+      } catch (err) {
+        console.error("Failed to fetch jobs:", err);
+      } finally {
+        setIsLoadingJobs(false);
+      }
+    },
+    [jobStatusFilter]
+  );
+
   useEffect(() => {
     fetchStatus();
   }, [fetchStatus]);
+
+  useEffect(() => {
+    if (activeTab === "QUEUE") {
+      fetchJobs(1);
+    }
+  }, [activeTab, fetchJobs]);
+
+  const handleProcessQueue = async (forceJobId?: string) => {
+    try {
+      setIsProcessingQueue(true);
+      const res = await fetch("/api/crm/whatsapp/jobs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ forceJobId }),
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        alert(json.error || "Failed to trigger queue processing");
+        return;
+      }
+      alert(json.data?.message || "Queue processing completed");
+      fetchJobs(jobsPage);
+      fetchStatus();
+    } catch (err: any) {
+      alert("Error triggering queue: " + err.message);
+    } finally {
+      setIsProcessingQueue(false);
+    }
+  };
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -159,7 +235,11 @@ export function WhatsAppView({ userRole }: { userRole?: string }) {
   const handleRefresh = () => {
     setIsRefreshing(true);
     fetchStatus();
-    fetchMessages(pagination.page);
+    if (activeTab === "LOGS") {
+      fetchMessages(pagination.page);
+    } else {
+      fetchJobs(jobsPage);
+    }
   };
 
   const handleSendTestMessage = async (e: React.FormEvent) => {
@@ -400,8 +480,42 @@ export function WhatsAppView({ userRole }: { userRole?: string }) {
         </Card>
       </div>
 
-      {/* Filter Toolbar */}
-      <Card className="border-border/80 p-3 sm:p-4">
+      {/* Navigation Tabs */}
+      <div className="flex border-b border-border/80 gap-6 text-sm font-semibold">
+        <button
+          onClick={() => setActiveTab("LOGS")}
+          className={`pb-3 flex items-center gap-2 border-b-2 transition-colors ${
+            activeTab === "LOGS"
+              ? "border-emerald-600 text-emerald-600 font-bold"
+              : "border-transparent text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          <MessageSquare className="h-4 w-4" />
+          <span>Message Logs & Audit Trail</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab("QUEUE")}
+          className={`pb-3 flex items-center gap-2 border-b-2 transition-colors ${
+            activeTab === "QUEUE"
+              ? "border-emerald-600 text-emerald-600 font-bold"
+              : "border-transparent text-muted-foreground hover:text-foreground"
+          }`}
+        >
+          <Clock className="h-4 w-4" />
+          <span>Automated Scheduled Queue</span>
+          {jobCounts.PENDING > 0 && (
+            <span className="rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold px-2 py-0.5">
+              {jobCounts.PENDING}
+            </span>
+          )}
+        </button>
+      </div>
+
+      {activeTab === "LOGS" && (
+        <>
+          {/* Filter Toolbar */}
+          <Card className="border-border/80 p-3 sm:p-4">
         <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
           <div className="relative flex-1">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
@@ -678,6 +792,199 @@ export function WhatsAppView({ userRole }: { userRole?: string }) {
           </div>
         )}
       </Card>
+      </>
+      )}
+
+      {activeTab === "QUEUE" && (
+        <div className="space-y-4">
+          {/* Queue Toolbar */}
+          <Card className="border-border/80 p-3 sm:p-4">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-1.5 bg-muted/50 p-1 rounded-lg border border-border text-xs">
+                <span className="text-muted-foreground px-2 font-medium">Job Status:</span>
+                {["ALL", "PENDING", "PROCESSING", "COMPLETED", "FAILED", "CANCELLED"].map((st) => (
+                  <button
+                    key={st}
+                    onClick={() => setJobStatusFilter(st)}
+                    className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                      jobStatusFilter === st
+                        ? "bg-background text-foreground shadow-xs font-semibold"
+                        : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  onClick={() => handleProcessQueue()}
+                  isLoading={isProcessingQueue}
+                  className="h-9 gap-1.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>Process Due Queue Now</span>
+                </Button>
+              </div>
+            </div>
+          </Card>
+
+          {/* Scheduled Jobs Table */}
+          <Card className="border-border/80 overflow-hidden shadow-xs">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-muted/50 border-b border-border text-muted-foreground font-semibold">
+                    <th className="py-3 px-4">Job Type & Ref</th>
+                    <th className="py-3 px-4">Recipient Client</th>
+                    <th className="py-3 px-4">Scheduled For</th>
+                    <th className="py-3 px-4">Attempts</th>
+                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/60">
+                  {isLoadingJobs ? (
+                    <tr>
+                      <td colSpan={6} className="py-12 text-center text-muted-foreground">
+                        <RefreshCw className="h-6 w-6 animate-spin mx-auto text-primary mb-2" />
+                        <span>Loading scheduled WhatsApp jobs...</span>
+                      </td>
+                    </tr>
+                  ) : scheduledJobs.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="py-12 text-center text-muted-foreground">
+                        <Clock className="h-8 w-8 mx-auto text-muted-foreground/40 mb-2" />
+                        <p className="font-medium text-foreground">No scheduled jobs in queue</p>
+                        <p className="text-[11px] mt-0.5 text-muted-foreground">
+                          Reminders (24 hours prior) and follow-up jobs will appear here when appointments are booked.
+                        </p>
+                      </td>
+                    </tr>
+                  ) : (
+                    scheduledJobs.map((job) => (
+                      <tr key={job.id} className="hover:bg-muted/30 transition-colors">
+                        <td className="py-3 px-4">
+                          <p className="font-semibold text-foreground">
+                            {job.jobType === "APPOINTMENT_REMINDER"
+                              ? "24-Hour Reminder"
+                              : job.jobType === "SERVICE_FOLLOWUP"
+                              ? "Post-Visit Follow-Up"
+                              : "Digital Receipt"}
+                          </p>
+                          {job.appointmentReference && (
+                            <span className="text-[10px] font-mono text-muted-foreground">
+                              Apt: {job.appointmentReference}
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="py-3 px-4">
+                          <p className="font-medium text-foreground">{job.customerName}</p>
+                          <p className="text-[11px] text-muted-foreground font-mono">
+                            +91 {job.recipientPhone}
+                          </p>
+                        </td>
+
+                        <td className="py-3 px-4">
+                          <p className="font-medium text-foreground">
+                            {job.scheduledFor
+                              ? new Date(job.scheduledFor).toLocaleString("en-IN", {
+                                  timeZone: "Asia/Kolkata",
+                                })
+                              : "Immediate"}
+                          </p>
+                          {job.executedAt && (
+                            <p className="text-[10px] text-emerald-600 font-medium">
+                              Executed:{" "}
+                              {new Date(job.executedAt).toLocaleTimeString("en-IN", {
+                                timeZone: "Asia/Kolkata",
+                              })}
+                            </p>
+                          )}
+                        </td>
+
+                        <td className="py-3 px-4 font-mono text-[11px]">
+                          {job.attempts} / {job.maxAttempts}
+                          {job.lastError && (
+                            <p className="text-[10px] text-rose-600 truncate max-w-xs" title={job.lastError}>
+                              {job.lastError}
+                            </p>
+                          )}
+                        </td>
+
+                        <td className="py-3 px-4">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold ${
+                              job.status === "COMPLETED"
+                                ? "bg-emerald-100 text-emerald-800"
+                                : job.status === "PROCESSING"
+                                ? "bg-sky-100 text-sky-800 animate-pulse"
+                                : job.status === "FAILED"
+                                ? "bg-rose-100 text-rose-800"
+                                : job.status === "CANCELLED"
+                                ? "bg-gray-100 text-gray-700"
+                                : "bg-amber-100 text-amber-800"
+                            }`}
+                          >
+                            {job.status}
+                          </span>
+                        </td>
+
+                        <td className="py-3 px-4 text-right">
+                          {(job.status === "PENDING" || job.status === "FAILED") && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleProcessQueue(job.id)}
+                              disabled={isProcessingQueue}
+                              className="h-7 px-2 text-[11px] text-emerald-700 border-emerald-300 hover:bg-emerald-50"
+                            >
+                              Process Now
+                            </Button>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Queue Pagination Bar */}
+            {jobsTotalPages > 1 && (
+              <div className="flex items-center justify-between p-3.5 border-t border-border bg-muted/20 text-xs">
+                <span className="text-muted-foreground">
+                  Showing Page {jobsPage} of {jobsTotalPages}
+                </span>
+
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => fetchJobs(jobsPage - 1)}
+                    disabled={jobsPage <= 1}
+                    className="h-8 px-2.5 text-xs"
+                  >
+                    Previous
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => fetchJobs(jobsPage + 1)}
+                    disabled={jobsPage >= jobsTotalPages}
+                    className="h-8 px-2.5 text-xs"
+                  >
+                    Next
+                  </Button>
+                </div>
+              </div>
+            )}
+          </Card>
+        </div>
+      )}
 
       {/* Modal: Send Test Message */}
       {showTestModal && (
@@ -740,6 +1047,12 @@ export function WhatsAppView({ userRole }: { userRole?: string }) {
                   </option>
                   <option value="service_followup">
                     service_followup (Post-Visit Care & Feedback)
+                  </option>
+                  <option value="appointment_cancellation">
+                    appointment_cancellation (Booking Cancellation Notice)
+                  </option>
+                  <option value="appointment_reschedule">
+                    appointment_reschedule (Appointment Rescheduled Notice)
                   </option>
                 </select>
               </div>

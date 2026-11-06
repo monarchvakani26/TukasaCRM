@@ -35,7 +35,9 @@ export type ApprovedTemplateName =
   | "appointment_confirmation"
   | "appointment_reminder"
   | "invoice_receipt"
-  | "service_followup";
+  | "service_followup"
+  | "appointment_cancellation"
+  | "appointment_reschedule";
 
 export interface AppointmentConfirmationParams {
   customerName: string;
@@ -60,11 +62,28 @@ export interface InvoiceReceiptParams {
   totalAmount: number;
   paymentMode: string;
   balanceAmount?: number;
+  receiptUrl?: string;
 }
 
 export interface ServiceFollowupParams {
   customerName: string;
   serviceName: string;
+}
+
+export interface AppointmentCancellationParams {
+  customerName: string;
+  serviceName: string;
+  date: string;
+  time: string;
+  bookingReference: string;
+}
+
+export interface AppointmentRescheduleParams {
+  customerName: string;
+  serviceName: string;
+  newDate: string;
+  newTime: string;
+  bookingReference: string;
 }
 
 /**
@@ -156,6 +175,46 @@ export function buildTemplatePayload(
             parameters: [
               { type: "text", text: p.customerName || "Customer" },
               { type: "text", text: p.serviceName || "Treatment" },
+            ],
+          },
+        ],
+      };
+    }
+
+    case "appointment_cancellation": {
+      const p = params as AppointmentCancellationParams;
+      return {
+        name: "appointment_cancellation",
+        language: { code: languageCode },
+        components: [
+          {
+            type: "body",
+            parameters: [
+              { type: "text", text: p.customerName || "Customer" },
+              { type: "text", text: p.serviceName || "Treatment" },
+              { type: "text", text: p.date || "Date" },
+              { type: "text", text: p.time || "Time" },
+              { type: "text", text: p.bookingReference || "TK-REF" },
+            ],
+          },
+        ],
+      };
+    }
+
+    case "appointment_reschedule": {
+      const p = params as AppointmentRescheduleParams;
+      return {
+        name: "appointment_reschedule",
+        language: { code: languageCode },
+        components: [
+          {
+            type: "body",
+            parameters: [
+              { type: "text", text: p.customerName || "Customer" },
+              { type: "text", text: p.serviceName || "Treatment" },
+              { type: "text", text: p.newDate || "New Date" },
+              { type: "text", text: p.newTime || "New Time" },
+              { type: "text", text: p.bookingReference || "TK-REF" },
             ],
           },
         ],

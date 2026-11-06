@@ -13,6 +13,9 @@ import {
   Sparkles,
   AlertCircle,
   X,
+  MessageSquare,
+  Bell,
+  Send,
 } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -37,6 +40,8 @@ interface AppointmentItem {
   status: string;
   source: string;
   notes: string;
+  confirmationSentAt?: string | null;
+  reminderSentAt?: string | null;
 }
 
 interface ServiceOption {
@@ -148,6 +153,33 @@ export function AppointmentsView({ userRole }: { userRole?: string }) {
       console.error("Failed to update status:", err);
     } finally {
       setUpdatingId(null);
+    }
+  };
+
+  const [sendingWhatsAppId, setSendingWhatsAppId] = useState<string | null>(null);
+
+  const handleSendWhatsApp = async (
+    appointmentId: string,
+    action: "CONFIRMATION" | "REMINDER"
+  ) => {
+    try {
+      setSendingWhatsAppId(`${appointmentId}_${action}`);
+      const res = await fetch(`/api/crm/appointments/${appointmentId}/whatsapp`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.error || "Failed to send WhatsApp message");
+        return;
+      }
+      alert(data.message || "Message delivered successfully!");
+      fetchAppointments();
+    } catch (e: any) {
+      alert("Network error sending WhatsApp message");
+    } finally {
+      setSendingWhatsAppId(null);
     }
   };
 
@@ -354,6 +386,24 @@ export function AppointmentsView({ userRole }: { userRole?: string }) {
                         <p className="text-xs text-muted-foreground font-mono">
                           +91 {apt.customerPhone}
                         </p>
+                        <div className="flex flex-wrap items-center gap-1 mt-1">
+                          {apt.confirmationSentAt && (
+                            <span
+                              className="inline-flex items-center gap-0.5 text-[10px] font-medium text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded"
+                              title={`Confirmation sent: ${new Date(apt.confirmationSentAt).toLocaleString()}`}
+                            >
+                              <MessageSquare className="h-2.5 w-2.5" /> Confirmed
+                            </span>
+                          )}
+                          {apt.reminderSentAt && (
+                            <span
+                              className="inline-flex items-center gap-0.5 text-[10px] font-medium text-sky-700 bg-sky-50 px-1.5 py-0.5 rounded"
+                              title={`Reminder sent: ${new Date(apt.reminderSentAt).toLocaleString()}`}
+                            >
+                              <Bell className="h-2.5 w-2.5" /> Reminded
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       <td className="py-4 px-4 md:px-6">
@@ -391,6 +441,31 @@ export function AppointmentsView({ userRole }: { userRole?: string }) {
 
                       <td className="py-4 px-4 md:px-6 whitespace-nowrap text-right">
                         <div className="flex items-center justify-end gap-1.5">
+                          {(apt.status === "CONFIRMED" || apt.status === "PENDING") && (
+                            <>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                isLoading={sendingWhatsAppId === `${apt.id}_CONFIRMATION`}
+                                onClick={() => handleSendWhatsApp(apt.id, "CONFIRMATION")}
+                                className="h-8 px-2 text-xs text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50"
+                                title="Send / Resend WhatsApp Confirmation"
+                              >
+                                <MessageSquare className="h-3.5 w-3.5" />
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                isLoading={sendingWhatsAppId === `${apt.id}_REMINDER`}
+                                onClick={() => handleSendWhatsApp(apt.id, "REMINDER")}
+                                className="h-8 px-2 text-xs text-sky-600 hover:text-sky-700 hover:bg-sky-50"
+                                title="Send WhatsApp 24h Reminder"
+                              >
+                                <Bell className="h-3.5 w-3.5" />
+                              </Button>
+                            </>
+                          )}
+
                           {apt.status === "CONFIRMED" && (
                             <Button
                               size="sm"

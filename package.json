@@ -14,6 +14,7 @@
     "test:billing": "tsx src/scripts/test-billing-milestone3.ts",
     "test:whatsapp": "tsx src/scripts/test-whatsapp-milestone4a.ts",
     "test:audit": "tsx src/scripts/test-audit-milestone4a.ts",
+    "test:automations": "tsx src/scripts/test-whatsapp-automations-milestone4b.ts",
     "postinstall": "node src/scripts/fix-react-pdf.cjs"
   },
   "dependencies": {

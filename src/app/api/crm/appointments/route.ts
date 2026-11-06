@@ -6,6 +6,11 @@ import { Service } from "@/lib/db/models/Service";
 import { Staff } from "@/lib/db/models/Staff";
 import { requireAuthUser } from "@/lib/auth/permissions";
 import { apiSuccess, apiError } from "@/lib/api-response";
+import { sendWhatsAppTemplateMessage } from "@/lib/whatsapp/client";
+import {
+  scheduleAppointmentReminder,
+  formatKolkataDateTime,
+} from "@/lib/whatsapp/scheduler";
 import {
   normalizePhone,
   generateBookingReference,
@@ -91,6 +96,8 @@ export async function GET(req: NextRequest) {
         status: apt.status,
         source: apt.source,
         notes: apt.notes || "",
+        confirmationSentAt: apt.confirmationSentAt ? apt.confirmationSentAt.toISOString() : null,
+        reminderSentAt: apt.reminderSentAt ? apt.reminderSentAt.toISOString() : null,
         createdAt: apt.createdAt.toISOString(),
       };
     });
@@ -229,6 +236,50 @@ export async function POST(req: NextRequest) {
       price: service.price,
       notes: notes?.trim() || undefined,
     });
+
+    // Non-blocking WhatsApp booking confirmation & 24h reminder scheduling
+    Customer.findById(resolvedCustomerId)
+      .then(async (custDoc) => {
+        if (!custDoc || !custDoc.phone) return;
+
+        let staffName = "Tukasa Stylist";
+        if (staffId) {
+          const staffDoc = await Staff.findById(staffId).select("name");
+          if (staffDoc) staffName = staffDoc.name;
+        }
+
+        const { dateStr, timeStr } = formatKolkataDateTime(appointment.startAt);
+
+        sendWhatsAppTemplateMessage({
+          recipientPhone: custDoc.phone,
+          templateName: "appointment_confirmation",
+          customerId: custDoc._id.toString(),
+          appointmentId: appointment._id.toString(),
+          idempotencyKey: `confirm_${appointment.bookingReference}`,
+          parameters: {
+            customerName: custDoc.name || "Customer",
+            serviceName: service.name,
+            date: dateStr,
+            time: timeStr,
+            staffName,
+            bookingReference: appointment.bookingReference,
+          },
+        })
+          .then((res) => {
+            if (res.success) {
+              Appointment.updateOne(
+                { _id: appointment._id },
+                { $set: { confirmationSentAt: new Date() } }
+              ).catch((e) => console.error("Error updating confirmationSentAt:", e));
+            }
+          })
+          .catch((e) => console.error("Non-blocking CRM confirmation error:", e));
+
+        scheduleAppointmentReminder(appointment._id).catch((e) =>
+          console.error("Non-blocking CRM reminder schedule error:", e)
+        );
+      })
+      .catch((e) => console.error("Error resolving customer for confirmation:", e));
 
     return apiSuccess(
       {

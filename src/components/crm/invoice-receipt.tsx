@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useRef } from "react";
-import { Scissors, Printer, Download, CheckCircle2 } from "lucide-react";
+import React, { useRef, useState } from "react";
+import { Scissors, Printer, Download, CheckCircle2, MessageSquare, Share2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { siteConfig } from "@/config/site";
@@ -14,6 +14,7 @@ export interface ReceiptItem {
 }
 
 export interface ReceiptData {
+  id?: string;
   invoiceNumber: string;
   customerName: string;
   customerPhone: string;
@@ -29,13 +30,45 @@ export interface ReceiptData {
   paidAt?: string | null;
   createdAt: string;
   notes?: string;
+  receiptSentAt?: string | null;
+  secureAccessToken?: string | null;
 }
 
-export function InvoiceReceipt({ data }: { data: ReceiptData }) {
+export function InvoiceReceipt({
+  data,
+  onReceiptSent,
+}: {
+  data: ReceiptData;
+  onReceiptSent?: () => void;
+}) {
   const receiptRef = useRef<HTMLDivElement>(null);
+  const [isSendingWhatsApp, setIsSendingWhatsApp] = useState(false);
+  const [sentAt, setSentAt] = useState<string | null>(data.receiptSentAt || null);
 
   const handlePrint = () => {
     window.print();
+  };
+
+  const handleSendWhatsApp = async () => {
+    if (!data.id) return;
+    try {
+      setIsSendingWhatsApp(true);
+      const res = await fetch(`/api/crm/invoices/${data.id}/receipt`, {
+        method: "POST",
+      });
+      const resData = await res.json();
+      if (!res.ok) {
+        alert(resData.error || "Failed to send WhatsApp receipt");
+        return;
+      }
+      setSentAt(resData.data?.receiptSentAt || new Date().toISOString());
+      alert(resData.data?.message || "WhatsApp receipt delivered successfully!");
+      if (onReceiptSent) onReceiptSent();
+    } catch (e) {
+      alert("Network error sending WhatsApp receipt");
+    } finally {
+      setIsSendingWhatsApp(false);
+    }
   };
 
   // Indian GST breakdown: Split 50% CGST and 50% SGST
@@ -54,6 +87,22 @@ export function InvoiceReceipt({ data }: { data: ReceiptData }) {
         </div>
 
         <div className="flex items-center gap-2">
+          {data.id && (
+            <Button
+              size="sm"
+              variant="outline"
+              isLoading={isSendingWhatsApp}
+              onClick={handleSendWhatsApp}
+              className={`gap-1.5 shadow-sm text-xs ${
+                sentAt ? "text-emerald-700 border-emerald-300 bg-emerald-50" : "text-emerald-600 hover:bg-emerald-50"
+              }`}
+              title="Deliver digital receipt to customer's WhatsApp"
+            >
+              <MessageSquare className="h-4 w-4" />
+              <span>{sentAt ? "WhatsApp Delivered" : "Send WhatsApp"}</span>
+            </Button>
+          )}
+
           <Button
             size="sm"
             variant="default"

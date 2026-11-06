@@ -21,6 +21,7 @@ import {
   Eye,
   Calendar,
   Share2,
+  MessageSquare,
 } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -55,6 +56,8 @@ interface InvoiceItemRow {
   paymentMethod: string;
   createdAt: string;
   notes: string;
+  receiptSentAt?: string | null;
+  secureAccessToken?: string | null;
 }
 
 interface ServiceOption {
@@ -122,6 +125,7 @@ export function InvoicesView({ userRole }: { userRole?: string }) {
   const [customPaidAmount, setCustomPaidAmount] = useState(0);
   const [paymentMethod, setPaymentMethod] = useState<"UPI" | "CASH" | "CARD" | "ONLINE">("UPI");
   const [invoiceNotes, setInvoiceNotes] = useState("");
+  const [sendWhatsAppReceipt, setSendWhatsAppReceipt] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -344,6 +348,7 @@ export function InvoicesView({ userRole }: { userRole?: string }) {
         paidAmount: liveTotals.paidAmount,
         paymentMethod: liveTotals.paidAmount > 0 ? paymentMethod : undefined,
         notes: invoiceNotes.trim() || undefined,
+        sendWhatsAppReceipt,
       };
 
       const res = await fetch("/api/crm/invoices", {
@@ -417,9 +422,32 @@ export function InvoicesView({ userRole }: { userRole?: string }) {
     }
   };
 
+  const [sendingReceiptId, setSendingReceiptId] = useState<string | null>(null);
+
+  const handleSendWhatsAppReceipt = async (invoiceId: string) => {
+    try {
+      setSendingReceiptId(invoiceId);
+      const res = await fetch(`/api/crm/invoices/${invoiceId}/receipt`, {
+        method: "POST",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert(data.error || "Failed to deliver WhatsApp receipt");
+        return;
+      }
+      alert(data.message || "WhatsApp receipt delivered successfully!");
+      fetchInvoices(pagination.page);
+    } catch (e) {
+      alert("Network error delivering WhatsApp receipt");
+    } finally {
+      setSendingReceiptId(null);
+    }
+  };
+
   // Open Receipt Preview
   const openReceiptPreview = (inv: InvoiceItemRow) => {
     setActiveReceiptData({
+      id: inv.id,
       invoiceNumber: inv.invoiceNumber,
       customerName: inv.customerName,
       customerPhone: inv.customerPhone,
@@ -433,6 +461,8 @@ export function InvoicesView({ userRole }: { userRole?: string }) {
       paymentMethod: inv.paymentMethod,
       createdAt: inv.createdAt,
       notes: inv.notes,
+      receiptSentAt: inv.receiptSentAt,
+      secureAccessToken: inv.secureAccessToken,
     });
     setShowReceiptModal(true);
   };
@@ -714,6 +744,14 @@ export function InvoicesView({ userRole }: { userRole?: string }) {
                         <p className="text-xs text-muted-foreground font-mono">
                           +91 {inv.customerPhone}
                         </p>
+                        {inv.receiptSentAt && (
+                          <span
+                            className="inline-flex items-center gap-0.5 text-[10px] font-medium text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded mt-0.5"
+                            title={`Receipt sent via WhatsApp: ${new Date(inv.receiptSentAt).toLocaleString()}`}
+                          >
+                            <MessageSquare className="h-2.5 w-2.5" /> WhatsApp Sent
+                          </span>
+                        )}
                       </td>
 
                       <td className="py-4 px-4 md:px-6">
@@ -752,6 +790,17 @@ export function InvoicesView({ userRole }: { userRole?: string }) {
 
                       <td className="py-4 px-4 md:px-6 whitespace-nowrap text-right">
                         <div className="flex items-center justify-end gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            isLoading={sendingReceiptId === inv.id}
+                            onClick={() => handleSendWhatsAppReceipt(inv.id)}
+                            className="h-8 px-2 text-xs text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50"
+                            title="Send WhatsApp Receipt"
+                          >
+                            <MessageSquare className="h-3.5 w-3.5" />
+                          </Button>
+
                           <Button
                             size="sm"
                             variant="outline"
@@ -1121,6 +1170,23 @@ export function InvoicesView({ userRole }: { userRole?: string }) {
                 )}
               </div>
 
+              <div className="flex items-center gap-2 pt-2 border-t border-border/80">
+                <input
+                  type="checkbox"
+                  id="send_whatsapp_receipt_chk"
+                  checked={sendWhatsAppReceipt}
+                  onChange={(e) => setSendWhatsAppReceipt(e.target.checked)}
+                  className="h-4 w-4 rounded border-input text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                />
+                <label
+                  htmlFor="send_whatsapp_receipt_chk"
+                  className="text-xs font-medium text-foreground cursor-pointer flex items-center gap-1.5 select-none"
+                >
+                  <MessageSquare className="h-3.5 w-3.5 text-emerald-600" />
+                  <span>Send digital receipt to client on WhatsApp (+91 {customerPhone || "phone"})</span>
+                </label>
+              </div>
+
               <div className="flex items-center justify-end gap-3 pt-4 border-t border-border/80">
                 <Button
                   type="button"
@@ -1159,7 +1225,10 @@ export function InvoicesView({ userRole }: { userRole?: string }) {
               </button>
             </div>
 
-            <InvoiceReceipt data={activeReceiptData} />
+            <InvoiceReceipt
+              data={activeReceiptData}
+              onReceiptSent={() => fetchInvoices(pagination.page)}
+            />
           </div>
         </div>
       )}
