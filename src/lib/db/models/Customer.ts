@@ -3,6 +3,8 @@ import {
   CustomerStatus,
   WhatsAppConsentStatus,
   WhatsAppConsentSource,
+  ConsentEvidenceType,
+  IConsentEvidence,
 } from "@/types/models";
 
 export interface ICustomerDocument extends Document {
@@ -17,12 +19,49 @@ export interface ICustomerDocument extends Document {
   whatsappConsent: WhatsAppConsentStatus;
   whatsappConsentUpdatedAt?: Date;
   whatsappConsentSource?: WhatsAppConsentSource;
+  consentEvidence?: IConsentEvidence;
   totalVisits: number;
   totalSpend: number;
   lastVisitAt?: Date;
+  birthday?: {
+    day: number;
+    month: number;
+    year?: number;
+  };
+  birthdayDate?: Date;
+  lastServiceAtByCategory?: Map<string, Date>;
+  serviceCategories: string[];
+  lastServiceCategory?: string;
+  marketingCooldownUntil?: Date;
+  lastMarketingMessageAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
+
+const ConsentEvidenceSchema = new Schema<IConsentEvidence>(
+  {
+    evidenceType: {
+      type: String,
+      enum: ["WRITTEN_FORM", "DIGITAL_CHECKBOX", "INBOUND_KEYWORD", "VERIFIED_VERBAL"],
+      required: [true, "Evidence type is required"],
+    },
+    referenceId: {
+      type: String,
+      trim: true,
+      maxlength: 100,
+      required: [true, "Reference ID or document identifier is required"],
+    },
+    notes: { type: String, trim: true, maxlength: 500 },
+    recordedBy: { type: String, required: [true, "RecordedBy user ID is required"] },
+    verifiedVerbalDetails: {
+      verifiedBy: { type: String },
+      verifiedAt: { type: Date },
+      context: { type: String, maxlength: 300 },
+    },
+    recordedAt: { type: Date, default: Date.now },
+  },
+  { _id: false }
+);
 
 const CustomerSchema = new Schema<ICustomerDocument>(
   {
@@ -86,6 +125,9 @@ const CustomerSchema = new Schema<ICustomerDocument>(
       enum: ["CRM_MANUAL", "WEB_BOOKING", "WHATSAPP_INBOUND", "IMPORT"],
       default: "CRM_MANUAL",
     },
+    consentEvidence: {
+      type: ConsentEvidenceSchema,
+    },
     totalVisits: {
       type: Number,
       default: 0,
@@ -99,16 +141,73 @@ const CustomerSchema = new Schema<ICustomerDocument>(
     lastVisitAt: {
       type: Date,
     },
+    birthday: {
+      day: { type: Number, min: 1, max: 31 },
+      month: { type: Number, min: 1, max: 12 },
+      year: { type: Number },
+    },
+    birthdayDate: {
+      type: Date,
+    },
+    lastServiceAtByCategory: {
+      type: Map,
+      of: Date,
+      default: () => new Map(),
+    },
+    serviceCategories: {
+      type: [String],
+      default: [],
+      index: true,
+    },
+    lastServiceCategory: {
+      type: String,
+      trim: true,
+    },
+    marketingCooldownUntil: {
+      type: Date,
+      index: true,
+    },
+    lastMarketingMessageAt: {
+      type: Date,
+    },
   },
   {
     timestamps: true,
   }
 );
 
+CustomerSchema.pre("validate", function (next) {
+  if (this.whatsappConsent === "CONSENTED") {
+    if (!this.consentEvidence || !this.consentEvidence.referenceId) {
+      return next(
+        new Error(
+          "Customer cannot be marked CONSENTED without documented consent evidence and a valid referenceId"
+        )
+      );
+    }
+    if (
+      this.consentEvidence.evidenceType === "VERIFIED_VERBAL" &&
+      (!this.consentEvidence.verifiedVerbalDetails?.verifiedBy ||
+        !this.consentEvidence.verifiedVerbalDetails?.context)
+    ) {
+      return next(
+        new Error(
+          "VERIFIED_VERBAL consent requires verifiedBy attribution and context"
+        )
+      );
+    }
+  }
+  next();
+});
+
 // High-efficiency text search index for customer search (phone & name)
 CustomerSchema.index({ name: "text", phone: "text" });
 CustomerSchema.index({ lastVisitAt: -1 });
 CustomerSchema.index({ totalSpend: -1 });
+CustomerSchema.index({ "birthday.month": 1, "birthday.day": 1 });
+CustomerSchema.index({ whatsappConsent: 1, lastVisitAt: -1 });
+CustomerSchema.index({ whatsappConsent: 1, marketingCooldownUntil: 1 });
+CustomerSchema.index({ whatsappConsent: 1, totalSpend: -1 });
 
 export const Customer: Model<ICustomerDocument> =
   mongoose.models.Customer ||

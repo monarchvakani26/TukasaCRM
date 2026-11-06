@@ -17,6 +17,25 @@ export type CustomerStatus = "ACTIVE" | "INACTIVE" | "VIP" | "BLOCKED";
 export type WhatsAppConsentStatus = "CONSENTED" | "OPTED_OUT" | "PENDING";
 export type WhatsAppConsentSource = "CRM_MANUAL" | "WEB_BOOKING" | "WHATSAPP_INBOUND" | "IMPORT";
 
+export type ConsentEvidenceType =
+  | "WRITTEN_FORM"
+  | "DIGITAL_CHECKBOX"
+  | "INBOUND_KEYWORD"
+  | "VERIFIED_VERBAL";
+
+export interface IConsentEvidence {
+  evidenceType: ConsentEvidenceType;
+  referenceId: string; // Mandatory reference ID (form #, receipt #, or message ID)
+  notes?: string;
+  recordedBy: string; // User ID who documented/verified consent
+  verifiedVerbalDetails?: {
+    verifiedBy: string;
+    verifiedAt: Date;
+    context: string;
+  };
+  recordedAt: Date;
+}
+
 export interface ICustomer {
   _id: string;
   name: string;
@@ -30,9 +49,21 @@ export interface ICustomer {
   whatsappConsent: WhatsAppConsentStatus;
   whatsappConsentUpdatedAt?: Date;
   whatsappConsentSource?: WhatsAppConsentSource;
+  consentEvidence?: IConsentEvidence;
   totalVisits: number;
   totalSpend: number;
   lastVisitAt?: Date;
+  birthday?: {
+    day: number;
+    month: number;
+    year?: number;
+  };
+  birthdayDate?: Date;
+  lastServiceAtByCategory?: Record<string, Date>;
+  serviceCategories?: string[];
+  lastServiceCategory?: string;
+  marketingCooldownUntil?: Date;
+  lastMarketingMessageAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -237,6 +268,138 @@ export interface IWhatsAppMessageLog {
   deliveredAt?: Date;
   readAt?: Date;
   failedAt?: Date;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export type CampaignStatus =
+  | "DRAFT"
+  | "SCHEDULED"
+  | "PROCESSING"
+  | "PAUSED"
+  | "COMPLETED"
+  | "CANCELLED";
+
+export interface ICampaignAuditEntry {
+  action: "CREATED" | "EDITED" | "ACTIVATED" | "PAUSED" | "RESUMED" | "CANCELLED" | "AUTO_HALTED";
+  performedBy: string;
+  timestamp: Date;
+  details?: string;
+}
+
+export interface IAudienceFilter {
+  segmentId?: string;
+  recency?: "ALL" | "LAST_30_DAYS" | "INACTIVE_30" | "INACTIVE_45" | "INACTIVE_60" | "INACTIVE_90";
+  minVisits?: number;
+  maxVisits?: number;
+  minSpend?: number;
+  maxSpend?: number;
+  serviceCategories?: string[];
+  birthdayMonth?: number;
+  gender?: string;
+  tags?: string[];
+}
+
+export interface IWhatsAppCampaign {
+  _id: string;
+  name: string;
+  description?: string;
+  templateName: string;
+  templateLanguage: string;
+  templateParameters: Record<string, string>;
+  audienceFilter: IAudienceFilter;
+  status: CampaignStatus;
+  isImmutable?: boolean;
+  targetCount: number;
+  eligibleCount: number;
+  excludedCount: number;
+  sentCount: number;
+  deliveredCount: number;
+  readCount: number;
+  failedCount: number;
+  optOutCount: number;
+  reconciliationRequiredCount?: number;
+  scheduledFor?: Date;
+  startedAt?: Date;
+  completedAt?: Date;
+  pausedAt?: Date;
+  errorThresholdHit?: boolean;
+  lastError?: string;
+  creationIdempotencyKey?: string;
+  auditLog?: ICampaignAuditEntry[];
+  createdBy: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export type RecipientDeliveryStatus =
+  | "PENDING"
+  | "PROCESSING"
+  | "SENT"
+  | "DELIVERED"
+  | "READ"
+  | "FAILED"
+  | "SKIPPED"
+  | "RECONCILIATION_REQUIRED";
+
+export interface IWhatsAppCampaignRecipient {
+  _id: string;
+  campaignId: string;
+  customerId: string;
+  recipientPhone: string;
+  recipientName: string;
+  status: RecipientDeliveryStatus;
+  metaMessageId?: string;
+  messageLogId?: string;
+  idempotencyKey: string;
+  lockedAt?: Date;
+  lockedBy?: string;
+  attempts?: number;
+  sentAt?: Date;
+  deliveredAt?: Date;
+  readAt?: Date;
+  failedAt?: Date;
+  error?: string;
+  errorCode?: string;
+  skipReason?: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export interface ISavedAudienceSegment {
+  _id: string;
+  name: string;
+  description?: string;
+  criteria: IAudienceFilter & { consentStatus: "CONSENTED" };
+  cachedTotalCount: number;
+  cachedEligibleCount: number;
+  lastCalculatedAt: Date;
+  createdBy: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export type RetentionRuleType =
+  | "SERVICE_REMINDER_30"
+  | "SERVICE_REMINDER_45"
+  | "SERVICE_REMINDER_60"
+  | "BIRTHDAY_GREETING"
+  | "INACTIVE_WINBACK_90";
+
+export interface IRetentionRule {
+  _id: string;
+  name: string;
+  type: RetentionRuleType;
+  serviceCategory?: string;
+  intervalDays: number;
+  templateName: string;
+  templateParameters: Record<string, string>;
+  isActive: boolean;
+  cooldownDays: number;
+  executionTimeIST?: string;
+  lastRunAt?: Date;
+  totalTriggeredCount: number;
+  totalSentCount: number;
   createdAt: Date;
   updatedAt: Date;
 }

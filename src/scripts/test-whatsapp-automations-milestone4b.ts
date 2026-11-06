@@ -38,6 +38,12 @@ async function runMilestone4BTests() {
     name: `Milestone4B Test Client ${timestamp}`,
     phone: testPhone,
     whatsappConsent: "CONSENTED",
+    consentEvidence: {
+      evidenceType: "WRITTEN_FORM",
+      referenceId: `M4B-TEST-${timestamp}`,
+      recordedBy: "test-runner",
+      recordedAt: new Date(),
+    },
     totalVisits: 0,
     totalSpend: 0,
   });

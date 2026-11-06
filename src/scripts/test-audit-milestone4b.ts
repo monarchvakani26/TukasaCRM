@@ -40,6 +40,12 @@ async function runProductionReadinessAudit() {
     name: `Readiness Client ${timestamp}`,
     phone: testPhone,
     whatsappConsent: "CONSENTED",
+    consentEvidence: {
+      evidenceType: "WRITTEN_FORM",
+      referenceId: `M4B-AUDIT-${timestamp}`,
+      recordedBy: "audit-runner",
+      recordedAt: new Date(),
+    },
   });
 
   const service = await Service.create({

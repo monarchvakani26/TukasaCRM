@@ -164,6 +164,12 @@ async function runAudit() {
     phone: sample10,
     status: "ACTIVE",
     whatsappConsent: "CONSENTED",
+    consentEvidence: {
+      evidenceType: "WRITTEN_FORM",
+      referenceId: "M4A-AUDIT-001",
+      recordedBy: "audit-runner",
+      recordedAt: new Date(),
+    },
   });
 
   // Meta formats sent in inbound webhooks:
