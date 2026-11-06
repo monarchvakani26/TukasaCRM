@@ -1,0 +1,239 @@
+import { NextRequest } from "next/server";
+import { connectToDatabase } from "@/lib/db/mongodb";
+import { Appointment } from "@/lib/db/models/Appointment";
+import { Customer } from "@/lib/db/models/Customer";
+import { Service } from "@/lib/db/models/Service";
+import { Staff } from "@/lib/db/models/Staff";
+import { requireAuthUser } from "@/lib/auth/permissions";
+import { apiSuccess, apiError } from "@/lib/api-response";
+import {
+  normalizePhone,
+  generateBookingReference,
+} from "@/lib/utils";
+import { z } from "zod";
+
+export const dynamic = "force-dynamic";
+
+const CreateCrmAppointmentSchema = z.object({
+  serviceId: z.string().min(1, "Service selection is required"),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD"),
+  startTime: z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)$/),
+  customerId: z.string().optional(),
+  customerName: z.string().optional(),
+  customerPhone: z.string().optional(),
+  staffId: z.string().optional(),
+  source: z.enum(["WALK_IN", "PHONE_BOOKING", "ONLINE_BOOKING"]).default("WALK_IN"),
+  notes: z.string().max(1000).optional(),
+});
+
+function timeToMinutes(time: string): number {
+  const [h, m] = time.split(":").map(Number);
+  return h * 60 + m;
+}
+
+function minutesToTime(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return `${h.toString().padStart(2, "0")}:${m.toString().padStart(2, "0")}`;
+}
+
+export async function GET(req: NextRequest) {
+  try {
+    await requireAuthUser(["OWNER", "RECEPTIONIST", "STAFF"]);
+    await connectToDatabase();
+
+    const { searchParams } = new URL(req.url);
+    const date = searchParams.get("date");
+    const status = searchParams.get("status");
+    const staffId = searchParams.get("staffId");
+
+    const query: any = {};
+    if (date) query.date = date;
+    if (status && status !== "ALL") query.status = status;
+    if (staffId && staffId !== "ALL") query.staffId = staffId;
+
+    const appointments = await Appointment.find(query)
+      .populate({ path: "customerId", model: Customer, select: "name phone notes tags" })
+      .populate({ path: "serviceId", model: Service, select: "name durationMinutes price category" })
+      .populate({ path: "staffId", model: Staff, select: "name role colorCode" })
+      .sort({ date: -1, startTime: 1 })
+      .limit(200)
+      .lean();
+
+    const formatted = appointments.map((apt) => {
+      const customer = apt.customerId as any;
+      const service = apt.serviceId as any;
+      const staff = apt.staffId as any;
+
+      return {
+        id: apt._id.toString(),
+        reference: apt.bookingReference,
+        customerId: customer?._id ? customer._id.toString() : "",
+        customerName: customer?.name || "Walk-In Client",
+        customerPhone: customer?.phone || "",
+        serviceId: service?._id ? service._id.toString() : "",
+        serviceName: service?.name || "Salon Treatment",
+        serviceCategory: service?.category || "OTHER",
+        durationMinutes: service?.durationMinutes || 45,
+        staffId: staff?._id ? staff._id.toString() : "",
+        staffName: staff?.name || "Unassigned",
+        staffColor: staff?.colorCode || "#846356",
+        date: apt.date,
+        time: apt.startTime,
+        endTime: apt.endTime,
+        price: apt.price || service?.price || 0,
+        status: apt.status,
+        source: apt.source,
+        notes: apt.notes || "",
+        createdAt: apt.createdAt.toISOString(),
+      };
+    });
+
+    return apiSuccess({
+      appointments: formatted,
+      count: formatted.length,
+    });
+  } catch (error: any) {
+    console.error("Appointments fetch error:", error);
+    if (error.message?.includes("UNAUTHORIZED")) {
+      return apiError("Unauthorized", "UNAUTHORIZED", 401);
+    }
+    return apiError("Failed to fetch appointments", "SERVER_ERROR", 500);
+  }
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    await requireAuthUser(["OWNER", "RECEPTIONIST"]);
+    await connectToDatabase();
+
+    const body = await req.json().catch(() => null);
+    const parsed = CreateCrmAppointmentSchema.safeParse(body);
+
+    if (!parsed.success) {
+      return apiError(
+        "Invalid appointment details",
+        "VALIDATION_ERROR",
+        400,
+        parsed.error.format()
+      );
+    }
+
+    const {
+      serviceId,
+      date,
+      startTime,
+      customerId,
+      customerName,
+      customerPhone,
+      staffId,
+      source,
+      notes,
+    } = parsed.data;
+
+    // 1. Resolve Customer
+    let resolvedCustomerId = customerId;
+
+    if (!resolvedCustomerId) {
+      if (!customerName || !customerPhone) {
+        return apiError(
+          "Customer selection or name + phone is required",
+          "BAD_REQUEST",
+          400
+        );
+      }
+
+      const normalizedPhone = normalizePhone(customerPhone);
+      let customer = await Customer.findOne({ phone: normalizedPhone });
+
+      if (!customer) {
+        customer = await Customer.create({
+          name: customerName.trim(),
+          phone: normalizedPhone,
+          tags: [source === "WALK_IN" ? "Walk-In Client" : "Phone Client"],
+          totalVisits: 0,
+          totalSpend: 0,
+        });
+      }
+      resolvedCustomerId = customer._id.toString();
+    }
+
+    // 2. Resolve Service
+    const service = await Service.findById(serviceId);
+    if (!service) {
+      return apiError("Service not found", "NOT_FOUND", 404);
+    }
+
+    const startMin = timeToMinutes(startTime);
+    const endMin = startMin + service.durationMinutes;
+    const endTime = minutesToTime(endMin);
+
+    const startAt = new Date(`${date}T${startTime}:00Z`);
+    const endAt = new Date(`${date}T${endTime}:00Z`);
+
+    // 3. Concurrency / Conflict Check if staff selected
+    if (staffId) {
+      const conflict = await Appointment.findOne({
+        staffId,
+        date,
+        status: { $in: ["PENDING", "CONFIRMED", "IN_SERVICE"] },
+        startAt: { $lt: endAt },
+        endAt: { $gt: startAt },
+      });
+
+      if (conflict) {
+        return apiError(
+          "The selected stylist already has a conflicting appointment at this time.",
+          "SLOT_CONFLICT",
+          409
+        );
+      }
+    }
+
+    // 4. Generate Reference
+    let bookingReference = generateBookingReference();
+    let isUnique = false;
+    let attempts = 0;
+    while (!isUnique && attempts < 5) {
+      const exists = await Appointment.findOne({ bookingReference });
+      if (!exists) isUnique = true;
+      else {
+        bookingReference = generateBookingReference();
+        attempts++;
+      }
+    }
+
+    const appointment = await Appointment.create({
+      bookingReference,
+      customerId: resolvedCustomerId,
+      serviceId: service._id,
+      staffId: staffId || undefined,
+      date,
+      startTime,
+      endTime,
+      startAt,
+      endAt,
+      status: "CONFIRMED",
+      source,
+      price: service.price,
+      notes: notes?.trim() || undefined,
+    });
+
+    return apiSuccess(
+      {
+        id: appointment._id.toString(),
+        bookingReference: appointment.bookingReference,
+        status: appointment.status,
+        message: "Appointment scheduled successfully",
+      },
+      201
+    );
+  } catch (error: any) {
+    console.error("Create CRM appointment error:", error);
+    if (error.message?.includes("UNAUTHORIZED")) {
+      return apiError("Unauthorized", "UNAUTHORIZED", 401);
+    }
+    return apiError("Failed to create appointment", "SERVER_ERROR", 500);
+  }
+}
+

@@ -1,0 +1,460 @@
+"use client";
+
+import { useState, useEffect, useCallback } from "react";
+import {
+  Calendar,
+  IndianRupee,
+  Users,
+  UserCheck,
+  Clock,
+  RefreshCw,
+  PlusCircle,
+  Receipt,
+  CheckCircle2,
+  Play,
+  XCircle,
+  Scissors,
+} from "lucide-react";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { formatCurrency } from "@/lib/utils";
+
+interface DashboardMetrics {
+  totalAppointments: number;
+  completedAppointments: number;
+  inServiceAppointments: number;
+  upcomingAppointments: number;
+  estimatedRevenue: number;
+  expectedClientsCount: number;
+  activeStaffCount: number;
+}
+
+interface AppointmentRow {
+  id: string;
+  reference: string;
+  customerName: string;
+  customerPhone: string;
+  serviceName: string;
+  durationMinutes: number;
+  staffName: string;
+  time: string;
+  endTime: string;
+  price: number;
+  status: string;
+  source: string;
+}
+
+interface DashboardViewProps {
+  userRole?: string;
+  userName?: string;
+}
+
+export function DashboardView({ userRole, userName }: DashboardViewProps) {
+  const [metrics, setMetrics] = useState<DashboardMetrics>({
+    totalAppointments: 0,
+    completedAppointments: 0,
+    inServiceAppointments: 0,
+    upcomingAppointments: 0,
+    estimatedRevenue: 0,
+    expectedClientsCount: 0,
+    activeStaffCount: 0,
+  });
+  const [appointments, setAppointments] = useState<AppointmentRow[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [selectedDate, setSelectedDate] = useState(() => {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+  });
+
+  const fetchDashboardData = useCallback(async () => {
+    try {
+      setIsLoading(true);
+      const res = await fetch(`/api/crm/dashboard?date=${selectedDate}`, {
+        cache: "no-store",
+      });
+      const json = await res.json();
+
+      if (json.success && json.data) {
+        setMetrics(json.data.metrics);
+        setAppointments(json.data.appointments);
+      }
+    } catch (err) {
+      console.error("Failed to load dashboard data:", err);
+    } finally {
+      setIsLoading(false);
+    }
+  }, [selectedDate]);
+
+  useEffect(() => {
+    fetchDashboardData();
+  }, [fetchDashboardData]);
+
+  const handleUpdateStatus = async (appointmentId: string, newStatus: string) => {
+    try {
+      setUpdatingId(appointmentId);
+      const res = await fetch(`/api/crm/appointments/${appointmentId}/status`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: newStatus }),
+      });
+
+      if (res.ok) {
+        // Refresh live data
+        fetchDashboardData();
+      }
+    } catch (err) {
+      console.error("Failed to update appointment status:", err);
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const getStatusBadge = (status: string) => {
+    switch (status) {
+      case "COMPLETED":
+        return <Badge variant="success">Completed</Badge>;
+      case "IN_SERVICE":
+        return <Badge variant="info">In Service</Badge>;
+      case "CONFIRMED":
+        return <Badge variant="default">Confirmed</Badge>;
+      case "PENDING":
+        return <Badge variant="warning">Pending</Badge>;
+      case "CANCELLED":
+        return <Badge variant="danger">Cancelled</Badge>;
+      case "NO_SHOW":
+        return <Badge variant="secondary">No Show</Badge>;
+      default:
+        return <Badge variant="outline">{status}</Badge>;
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Live Operational Status Banner */}
+      <div className="rounded-xl border border-emerald-300 bg-emerald-50/70 p-4 text-emerald-950 shadow-sm dark:bg-emerald-950/30 dark:border-emerald-800 dark:text-emerald-200">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-3 w-3 relative">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+              <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500"></span>
+            </span>
+            <p className="text-sm font-semibold">
+              Live Salon Operations Console • Solan Branch
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="date"
+              aria-label="Select Date for Appointments"
+              value={selectedDate}
+              onChange={(e) => setSelectedDate(e.target.value)}
+              className="h-9 px-3 rounded-lg border border-emerald-300 bg-card text-foreground text-xs font-medium shadow-sm"
+            />
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={fetchDashboardData}
+              isLoading={isLoading}
+              className="h-9 px-3 text-xs gap-1.5"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              <span>Sync</span>
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      {/* Greeting and Header Bar */}
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 className="font-serif text-2xl md:text-3xl font-bold tracking-tight text-foreground">
+            Welcome, {userName || "Salon Team"}
+          </h2>
+          <p className="text-sm text-muted-foreground mt-1">
+            Access Role: <span className="font-medium text-foreground">{userRole}</span> •
+            Operations overview for {selectedDate}.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Button
+            size="touch"
+            variant="default"
+            className="gap-2 shadow-sm"
+            onClick={() => window.location.assign("/appointments")}
+          >
+            <PlusCircle className="h-5 w-5" />
+            <span>New Appointment</span>
+          </Button>
+          <Button
+            size="touch"
+            variant="outline"
+            className="gap-2"
+            onClick={() => window.location.assign("/invoices")}
+          >
+            <Receipt className="h-5 w-5" />
+            <span>Billing</span>
+          </Button>
+        </div>
+      </div>
+
+      {/* KPI Cards Grid */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-5">
+        <Card className="border-border/70 hover:border-primary/40 transition-colors">
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground">
+              Total Appointments
+            </CardTitle>
+            <div className="h-9 w-9 rounded-lg bg-primary/10 flex items-center justify-center text-primary">
+              <Calendar className="h-5 w-5" />
+            </div>
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl md:text-3xl font-bold text-foreground">
+              {metrics.totalAppointments}
+            </div>
+            <div className="flex items-center gap-2 mt-2 text-xs text-muted-foreground">
+              <span className="text-emerald-600 font-semibold flex items-center gap-0.5">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                {metrics.completedAppointments} Done
+              </span>
+              <span>•</span>
+              <span className="text-sky-600 font-medium">
+                {metrics.inServiceAppointments} In Chair
+              </span>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card className="border-border/70 hover:border-primary/40 transition-colors">
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground">
+              Projected Day Revenue
+            </CardTitle>
+            <div className="h-9 w-9 rounded-lg bg-emerald-500/10 flex items-center justify-center text-emerald-600">
+              <IndianRupee className="h-5 w-5" />
+            </div>
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl md:text-3xl font-bold text-foreground">
+              {formatCurrency(metrics.estimatedRevenue)}
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground">
+              Completed and scheduled services
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card className="border-border/70 hover:border-primary/40 transition-colors">
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground">
+              Expected Clients
+            </CardTitle>
+            <div className="h-9 w-9 rounded-lg bg-salon-gold/15 flex items-center justify-center text-salon-800">
+              <Users className="h-5 w-5" />
+            </div>
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl md:text-3xl font-bold text-foreground">
+              {metrics.expectedClientsCount} Guests
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground">
+              Total visiting salon on this date
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card className="border-border/70 hover:border-primary/40 transition-colors">
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground">
+              Stylists on Duty
+            </CardTitle>
+            <div className="h-9 w-9 rounded-lg bg-salon-200 flex items-center justify-center text-salon-900">
+              <UserCheck className="h-5 w-5" />
+            </div>
+          </CardHeader>
+          <CardContent>
+            <div className="text-2xl md:text-3xl font-bold text-foreground">
+              {metrics.activeStaffCount} Stylists
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground">
+              Available based on working shifts
+            </p>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Main Today's Appointments Table Card */}
+      <Card className="border-border/80 shadow-sm">
+        <CardHeader className="border-b border-border/70 flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div>
+            <CardTitle className="text-lg md:text-xl font-bold">
+              Appointments Queue ({selectedDate})
+            </CardTitle>
+            <p className="text-xs text-muted-foreground mt-1">
+              Live schedule queue. Optimized for single-touch status updates on iPad.
+            </p>
+          </div>
+          <Badge variant="secondary" className="self-start md:self-auto font-normal">
+            {appointments.length} Total Bookings
+          </Badge>
+        </CardHeader>
+
+        <CardContent className="p-0">
+          {appointments.length === 0 ? (
+            <div className="text-center py-12 px-4">
+              <div className="mx-auto h-12 w-12 rounded-xl bg-muted/60 flex items-center justify-center text-muted-foreground mb-3">
+                <Scissors className="h-6 w-6" />
+              </div>
+              <h4 className="font-semibold text-base text-foreground">
+                No appointments for this date
+              </h4>
+              <p className="text-xs text-muted-foreground mt-1 max-w-sm mx-auto">
+                No bookings scheduled for {selectedDate}. Walk-in appointments or bookings made on the public website will show here automatically.
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => window.location.assign("/appointments")}
+                className="mt-4 gap-1.5"
+              >
+                <PlusCircle className="h-4 w-4" />
+                <span>Book Walk-In</span>
+              </Button>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-border/80 bg-muted/30 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                    <th className="py-3.5 px-4 md:px-6">Time & Ref</th>
+                    <th className="py-3.5 px-4 md:px-6">Customer</th>
+                    <th className="py-3.5 px-4 md:px-6">Service</th>
+                    <th className="py-3.5 px-4 md:px-6">Stylist</th>
+                    <th className="py-3.5 px-4 md:px-6">Price</th>
+                    <th className="py-3.5 px-4 md:px-6">Status</th>
+                    <th className="py-3.5 px-4 md:px-6 text-right">
+                      Quick Action
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/60 text-sm">
+                  {appointments.map((item) => (
+                    <tr
+                      key={item.id}
+                      className="hover:bg-muted/30 transition-colors"
+                    >
+                      <td className="py-4 px-4 md:px-6 whitespace-nowrap">
+                        <div className="flex items-center gap-1.5 font-medium text-foreground">
+                          <Clock className="h-4 w-4 text-muted-foreground" />
+                          <span>{item.time}</span>
+                          <span className="text-xs text-muted-foreground">
+                            - {item.endTime}
+                          </span>
+                        </div>
+                        <span className="text-[11px] font-mono text-muted-foreground">
+                          {item.reference}
+                        </span>
+                      </td>
+
+                      <td className="py-4 px-4 md:px-6">
+                        <p className="font-semibold text-foreground">
+                          {item.customerName}
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          {item.customerPhone}
+                        </p>
+                      </td>
+
+                      <td className="py-4 px-4 md:px-6">
+                        <p className="font-medium text-foreground">
+                          {item.serviceName}
+                        </p>
+                        <span className="text-xs text-muted-foreground">
+                          {item.durationMinutes} mins
+                        </span>
+                      </td>
+
+                      <td className="py-4 px-4 md:px-6 whitespace-nowrap">
+                        <span className="inline-flex items-center rounded-md bg-secondary px-2.5 py-1 text-xs font-medium text-secondary-foreground">
+                          {item.staffName}
+                        </span>
+                      </td>
+
+                      <td className="py-4 px-4 md:px-6 whitespace-nowrap font-semibold text-foreground">
+                        {formatCurrency(item.price)}
+                      </td>
+
+                      <td className="py-4 px-4 md:px-6 whitespace-nowrap">
+                        {getStatusBadge(item.status)}
+                      </td>
+
+                      <td className="py-4 px-4 md:px-6 whitespace-nowrap text-right">
+                        <div className="flex items-center justify-end gap-1.5">
+                          {item.status === "CONFIRMED" && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              isLoading={updatingId === item.id}
+                              onClick={() =>
+                                handleUpdateStatus(item.id, "IN_SERVICE")
+                              }
+                              className="h-8 px-2.5 text-xs text-sky-700 hover:bg-sky-50"
+                              title="Start Treatment"
+                            >
+                              <Play className="h-3.5 w-3.5 mr-1" />
+                              <span>Start</span>
+                            </Button>
+                          )}
+
+                          {item.status === "IN_SERVICE" && (
+                            <Button
+                              size="sm"
+                              variant="default"
+                              isLoading={updatingId === item.id}
+                              onClick={() =>
+                                handleUpdateStatus(item.id, "COMPLETED")
+                              }
+                              className="h-8 px-2.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white"
+                              title="Mark Finished"
+                            >
+                              <CheckCircle2 className="h-3.5 w-3.5 mr-1" />
+                              <span>Complete</span>
+                            </Button>
+                          )}
+
+                          {item.status !== "COMPLETED" &&
+                            item.status !== "CANCELLED" && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                isLoading={updatingId === item.id}
+                                onClick={() =>
+                                  handleUpdateStatus(item.id, "CANCELLED")
+                                }
+                                className="h-8 px-2 text-xs text-muted-foreground hover:text-destructive"
+                                title="Cancel Appointment"
+                              >
+                                <XCircle className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+

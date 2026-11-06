@@ -9,6 +9,8 @@ import {
   checkRateLimit,
 } from "@/lib/api-response";
 
+export const dynamic = "force-dynamic";
+
 export async function OPTIONS(req: NextRequest) {
   return handleOptions(req);
 }
