@@ -425,7 +425,9 @@ export function AppointmentsView({ userRole }: { userRole?: string }) {
                             <Button
                               size="sm"
                               variant="outline"
-                              onClick={() => window.location.assign("/invoices")}
+                              onClick={() =>
+                                window.location.assign(`/invoices?appointmentId=${apt.id}`)
+                              }
                               className="h-8 px-2.5 text-xs text-primary hover:bg-primary/10 gap-1"
                               title="Invoice this appointment"
                             >

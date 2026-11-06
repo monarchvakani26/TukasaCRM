@@ -49,7 +49,13 @@ export async function GET(req: NextRequest) {
 
     const query: any = {};
     if (date) query.date = date;
-    if (status && status !== "ALL") query.status = status;
+    if (status && status !== "ALL") {
+      if (status.includes(",")) {
+        query.status = { $in: status.split(",").map((s) => s.trim()) };
+      } else {
+        query.status = status;
+      }
+    }
     if (staffId && staffId !== "ALL") query.staffId = staffId;
 
     const appointments = await Appointment.find(query)

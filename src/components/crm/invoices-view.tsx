@@ -166,7 +166,7 @@ export function InvoicesView({ userRole }: { userRole?: string }) {
     try {
       const [srvRes, aptRes] = await Promise.all([
         fetch("/api/crm/services"),
-        fetch("/api/crm/appointments?status=IN_SERVICE"),
+        fetch("/api/crm/appointments?status=COMPLETED,IN_SERVICE"),
       ]);
       const srvJson = await srvRes.json();
       const aptJson = await aptRes.json();
@@ -175,12 +175,41 @@ export function InvoicesView({ userRole }: { userRole?: string }) {
         setServices(srvJson.data.services);
       }
       if (aptJson.success && aptJson.data) {
-        setEligibleAppointments(aptJson.data.appointments);
+        const fetchedApts: AppointmentOption[] = aptJson.data.appointments;
+        setEligibleAppointments(fetchedApts);
+
+        if (typeof window !== "undefined") {
+          const urlParams = new URLSearchParams(window.location.search);
+          const urlAptId = urlParams.get("appointmentId");
+          const urlSearch = urlParams.get("search");
+
+          if (urlSearch && !search) {
+            setSearch(urlSearch);
+          }
+
+          if (urlAptId && fetchedApts && fetchedApts.length > 0) {
+            const matchedApt = fetchedApts.find((a) => a.id === urlAptId);
+            if (matchedApt) {
+              setSelectedAppointmentId(matchedApt.id);
+              setCustomerName(matchedApt.customerName);
+              setCustomerPhone(matchedApt.customerPhone);
+              setLineItems([
+                {
+                  description: matchedApt.serviceName,
+                  serviceId: matchedApt.serviceId,
+                  quantity: 1,
+                  unitPrice: matchedApt.price,
+                },
+              ]);
+              setShowCreateModal(true);
+            }
+          }
+        }
       }
     } catch (err) {
       console.error("Failed to fetch options for billing:", err);
     }
-  }, []);
+  }, [search]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
