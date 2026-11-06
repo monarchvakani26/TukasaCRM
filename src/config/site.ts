@@ -50,6 +50,12 @@ export const siteConfig = {
       icon: "Receipt",
       allowedRoles: ["OWNER", "RECEPTIONIST"],
     },
+    {
+      title: "WhatsApp Cloud",
+      href: "/whatsapp",
+      icon: "MessageSquare",
+      allowedRoles: ["OWNER", "RECEPTIONIST"],
+    },
   ],
   appointmentStatuses: [
     { value: "PENDING", label: "Pending Confirmation", color: "amber" },

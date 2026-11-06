@@ -9,6 +9,7 @@ import {
   Sparkles,
   UserCheck,
   Receipt,
+  MessageSquare,
   X,
   Scissors,
 } from "lucide-react";
@@ -29,6 +30,7 @@ const iconMap: Record<string, React.ElementType> = {
   Sparkles,
   UserCheck,
   Receipt,
+  MessageSquare,
 };
 
 export function Sidebar({ userRole = "STAFF", isOpen = false, onClose }: SidebarProps) {

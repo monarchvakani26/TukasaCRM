@@ -15,6 +15,7 @@ export interface IUser {
 
 export type CustomerStatus = "ACTIVE" | "INACTIVE" | "VIP" | "BLOCKED";
 export type WhatsAppConsentStatus = "CONSENTED" | "OPTED_OUT" | "PENDING";
+export type WhatsAppConsentSource = "CRM_MANUAL" | "WEB_BOOKING" | "WHATSAPP_INBOUND" | "IMPORT";
 
 export interface ICustomer {
   _id: string;
@@ -27,6 +28,8 @@ export interface ICustomer {
   tags?: string[];
   status: CustomerStatus;
   whatsappConsent: WhatsAppConsentStatus;
+  whatsappConsentUpdatedAt?: Date;
+  whatsappConsentSource?: WhatsAppConsentSource;
   totalVisits: number;
   totalSpend: number;
   lastVisitAt?: Date;
@@ -156,6 +159,45 @@ export interface IInvoice {
   auditLog: IInvoiceAudit[];
   notes?: string;
   paidAt?: Date;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export type WhatsAppMessageStatus =
+  | "QUEUED"
+  | "SENT"
+  | "DELIVERED"
+  | "READ"
+  | "FAILED";
+
+export type WhatsAppMessageType = "TEMPLATE" | "TEXT";
+export type WhatsAppDirection = "OUTBOUND" | "INBOUND";
+
+export interface IWhatsAppMessageLog {
+  _id: string;
+  recipientPhone: string;
+  customerId?: string;
+  appointmentId?: string;
+  invoiceId?: string;
+  direction: WhatsAppDirection;
+  messageType: WhatsAppMessageType;
+  templateName?: string;
+  templateLanguage?: string;
+  parameters?: Record<string, any> | Array<any>;
+  bodyText?: string;
+  status: WhatsAppMessageStatus;
+  metaMessageId?: string;
+  error?: {
+    code?: string;
+    message?: string;
+    details?: any;
+  };
+  retryCount: number;
+  idempotencyKey?: string;
+  sentAt?: Date;
+  deliveredAt?: Date;
+  readAt?: Date;
+  failedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }

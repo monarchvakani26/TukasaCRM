@@ -5,4 +5,5 @@ export * from "./Staff";
 export * from "./Appointment";
 export * from "./Invoice";
 export * from "./Counter";
+export * from "./WhatsAppMessageLog";
 
