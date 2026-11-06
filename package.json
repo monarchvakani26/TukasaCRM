@@ -10,7 +10,9 @@
     "type-check": "tsc --noEmit",
     "seed:admin": "tsx src/scripts/seed-owner.ts",
     "seed:data": "tsx src/scripts/seed-sample-data.ts",
-    "test:concurrency": "tsx src/scripts/test-concurrency.ts"
+    "test:concurrency": "tsx src/scripts/test-concurrency.ts",
+    "test:billing": "tsx src/scripts/test-billing-milestone3.ts",
+    "postinstall": "node src/scripts/fix-react-pdf.cjs"
   },
   "dependencies": {
     "@react-pdf/renderer": "^4.9.0",

@@ -4,6 +4,7 @@ import { Appointment } from "@/lib/db/models/Appointment";
 import { Customer } from "@/lib/db/models/Customer";
 import { Service } from "@/lib/db/models/Service";
 import { Staff } from "@/lib/db/models/Staff";
+import { Invoice } from "@/lib/db/models/Invoice";
 import { requireAuthUser } from "@/lib/auth/permissions";
 import { apiSuccess, apiError } from "@/lib/api-response";
 
@@ -13,7 +14,6 @@ export async function GET(req: NextRequest) {
   try {
     // Assert authenticated CRM user
     await requireAuthUser(["OWNER", "RECEPTIONIST", "STAFF"]);
-
     await connectToDatabase();
 
     // Compute today's date in Indian Standard Time (IST) YYYY-MM-DD
@@ -28,19 +28,29 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const date = searchParams.get("date") || istDateStr;
 
-    // 1. Fetch Today's Appointments
-    const appointments = await Appointment.find({ date })
-      .populate({ path: "customerId", model: Customer, select: "name phone" })
-      .populate({
-        path: "serviceId",
-        model: Service,
-        select: "name durationMinutes price",
-      })
-      .populate({ path: "staffId", model: Staff, select: "name" })
-      .sort({ startTime: 1 })
-      .lean();
+    // Start and end timestamps for the requested date (for invoice collection aggregation)
+    const dayStart = new Date(`${date}T00:00:00.000Z`);
+    const dayEnd = new Date(`${date}T23:59:59.999Z`);
 
-    // 2. Compute KPI Metrics
+    // 1. Fetch Today's Appointments
+    const [appointments, todayInvoices] = await Promise.all([
+      Appointment.find({ date })
+        .populate({ path: "customerId", model: Customer, select: "name phone" })
+        .populate({
+          path: "serviceId",
+          model: Service,
+          select: "name durationMinutes price",
+        })
+        .populate({ path: "staffId", model: Staff, select: "name" })
+        .sort({ startTime: 1 })
+        .lean(),
+      Invoice.find({
+        createdAt: { $gte: dayStart, $lte: dayEnd },
+        paymentStatus: { $ne: "REFUNDED" },
+      }).lean(),
+    ]);
+
+    // 2. Compute Appointment KPIs
     let completedCount = 0;
     let inServiceCount = 0;
     let upcomingCount = 0;
@@ -64,7 +74,27 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    // 3. Count Stylists on Duty Today
+    // 3. Compute Daily Billing & Payment Collection Summary (Requirement 14)
+    let todayBilledTotal = 0;
+    let todayCollectedTotal = 0;
+    let todayPendingBalance = 0;
+    let cashCollection = 0;
+    let upiCollection = 0;
+    let cardCollection = 0;
+
+    for (const inv of todayInvoices) {
+      todayBilledTotal += inv.total || 0;
+      todayCollectedTotal += inv.paidAmount || 0;
+      todayPendingBalance += inv.balanceAmount || 0;
+
+      for (const p of inv.payments || []) {
+        if (p.method === "CASH") cashCollection += p.amount || 0;
+        else if (p.method === "UPI") upiCollection += p.amount || 0;
+        else if (p.method === "CARD") cardCollection += p.amount || 0;
+      }
+    }
+
+    // 4. Count Stylists on Duty Today
     const requestedDateObj = new Date(`${date}T00:00:00`);
     const dayOfWeek = requestedDateObj.getDay();
 
@@ -74,7 +104,7 @@ export async function GET(req: NextRequest) {
       return schedule && schedule.isAvailable;
     }).length;
 
-    // 4. Format appointments for UI table
+    // 5. Format appointments for UI table
     const formattedAppointments = appointments.map((apt) => {
       const customer = apt.customerId as any;
       const service = apt.serviceId as any;
@@ -83,8 +113,10 @@ export async function GET(req: NextRequest) {
       return {
         id: apt._id.toString(),
         reference: apt.bookingReference,
+        customerId: customer?._id ? customer._id.toString() : "",
         customerName: customer?.name || "Walk-In Guest",
         customerPhone: customer?.phone || "",
+        serviceId: service?._id ? service._id.toString() : "",
         serviceName: service?.name || "Service",
         durationMinutes: service?.durationMinutes || 45,
         staffName: staff?.name || "Unassigned",
@@ -106,6 +138,18 @@ export async function GET(req: NextRequest) {
         estimatedRevenue,
         expectedClientsCount: uniqueCustomerIds.size,
         activeStaffCount: stylistsOnDutyCount || activeStaff.length,
+        // Daily Collection Summaries
+        collections: {
+          billed: Math.round(todayBilledTotal * 100) / 100,
+          collected: Math.round(todayCollectedTotal * 100) / 100,
+          pending: Math.round(todayPendingBalance * 100) / 100,
+          byMethod: {
+            cash: Math.round(cashCollection * 100) / 100,
+            upi: Math.round(upiCollection * 100) / 100,
+            card: Math.round(cardCollection * 100) / 100,
+          },
+          invoicesCount: todayInvoices.length,
+        },
       },
       appointments: formattedAppointments,
     });
@@ -121,4 +165,3 @@ export async function GET(req: NextRequest) {
     );
   }
 }
-

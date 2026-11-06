@@ -117,8 +117,23 @@ export interface IInvoiceItem {
   amount: number;
 }
 
-export type PaymentStatus = "PENDING" | "PAID" | "PARTIAL" | "REFUNDED";
+export type PaymentStatus = "PAID" | "PARTIALLY_PAID" | "UNPAID" | "REFUNDED" | "PENDING";
 export type PaymentMethod = "UPI" | "CASH" | "CARD" | "ONLINE";
+
+export interface IInvoicePayment {
+  amount: number;
+  method: PaymentMethod;
+  note?: string;
+  recordedAt: Date;
+  recordedBy?: string;
+}
+
+export interface IInvoiceAudit {
+  action: string;
+  by: string;
+  timestamp: Date;
+  details?: string;
+}
 
 export interface IInvoice {
   _id: string;
@@ -128,10 +143,17 @@ export interface IInvoice {
   items: IInvoiceItem[];
   subtotal: number;
   discount: number;
-  tax: number;
+  discountType?: "FLAT" | "PERCENTAGE";
+  discountValue?: number;
+  taxRate?: number;
+  taxAmount: number;
   total: number;
+  paidAmount: number;
+  balanceAmount: number;
   paymentStatus: PaymentStatus;
   paymentMethod?: PaymentMethod;
+  payments: IInvoicePayment[];
+  auditLog: IInvoiceAudit[];
   notes?: string;
   paidAt?: Date;
   createdAt: Date;

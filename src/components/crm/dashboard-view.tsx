@@ -28,6 +28,17 @@ interface DashboardMetrics {
   estimatedRevenue: number;
   expectedClientsCount: number;
   activeStaffCount: number;
+  collections?: {
+    billed: number;
+    collected: number;
+    pending: number;
+    byMethod: {
+      cash: number;
+      upi: number;
+      card: number;
+    };
+    invoicesCount: number;
+  };
 }
 
 interface AppointmentRow {
@@ -290,6 +301,84 @@ export function DashboardView({ userRole, userName }: DashboardViewProps) {
         </Card>
       </div>
 
+      {/* Daily Collection Summaries Card (Requirement 14) */}
+      {metrics.collections && (
+        <Card className="border-border/80 bg-card shadow-sm">
+          <CardHeader className="pb-3 border-b border-border/70 flex flex-row items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Receipt className="h-5 w-5 text-primary" />
+              <CardTitle className="text-base font-bold">
+                Daily Financial Collection Summary ({selectedDate})
+              </CardTitle>
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => window.location.assign("/invoices")}
+              className="text-xs h-8"
+            >
+              Open Invoices
+            </Button>
+          </CardHeader>
+          <CardContent className="pt-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+              <div className="rounded-xl border border-border p-3 bg-muted/20">
+                <span className="text-muted-foreground font-semibold uppercase text-[10px]">
+                  Total Billed
+                </span>
+                <p className="text-lg font-bold text-foreground mt-1 font-mono">
+                  {formatCurrency(metrics.collections.billed)}
+                </p>
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  {metrics.collections.invoicesCount} tax invoice{metrics.collections.invoicesCount !== 1 ? "s" : ""}
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-emerald-200 p-3 bg-emerald-50/50 dark:bg-emerald-950/20">
+                <span className="text-emerald-700 font-semibold uppercase text-[10px]">
+                  Realized Collections
+                </span>
+                <p className="text-lg font-bold text-emerald-600 mt-1 font-mono">
+                  {formatCurrency(metrics.collections.collected)}
+                </p>
+                <p className="text-[11px] text-emerald-700 mt-0.5">
+                  Direct cash & UPI deposits
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-rose-200 p-3 bg-rose-50/50 dark:bg-rose-950/20">
+                <span className="text-rose-700 font-semibold uppercase text-[10px]">
+                  Outstanding Due
+                </span>
+                <p className="text-lg font-bold text-rose-600 mt-1 font-mono">
+                  {formatCurrency(metrics.collections.pending)}
+                </p>
+                <p className="text-[11px] text-rose-700 mt-0.5">
+                  Pending client balances
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-border p-3 bg-muted/20">
+                <span className="text-muted-foreground font-semibold uppercase text-[10px]">
+                  By Payment Method
+                </span>
+                <div className="mt-1 space-y-0.5 font-mono text-[11px]">
+                  <p className="text-foreground">
+                    UPI / QR: {formatCurrency(metrics.collections.byMethod.upi)}
+                  </p>
+                  <p className="text-foreground">
+                    Cash: {formatCurrency(metrics.collections.byMethod.cash)}
+                  </p>
+                  <p className="text-foreground">
+                    Card: {formatCurrency(metrics.collections.byMethod.card)}
+                  </p>
+                </div>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
       {/* Main Today's Appointments Table Card */}
       <Card className="border-border/80 shadow-sm">
         <CardHeader className="border-b border-border/70 flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -426,6 +515,18 @@ export function DashboardView({ userRole, userName }: DashboardViewProps) {
                             >
                               <CheckCircle2 className="h-3.5 w-3.5 mr-1" />
                               <span>Complete</span>
+                            </Button>
+                          )}
+
+                          {item.status === "COMPLETED" && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => window.location.assign("/invoices")}
+                              className="h-8 px-2.5 text-xs text-primary hover:bg-primary/10 gap-1"
+                              title="Invoice this appointment"
+                            >
+                              <span>Bill / Receipt</span>
                             </Button>
                           )}
 

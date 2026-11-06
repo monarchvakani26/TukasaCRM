@@ -62,6 +62,8 @@ interface InvoiceHistoryItem {
   id: string;
   invoiceNumber: string;
   total: number;
+  paidAmount?: number;
+  balanceAmount?: number;
   paymentStatus: string;
   paymentMethod: string;
   itemsCount: number;
@@ -793,7 +795,13 @@ export function CustomersView({ userRole }: { userRole?: string }) {
                                   {inv.invoiceNumber}
                                 </span>
                                 <Badge
-                                  variant={inv.paymentStatus === "PAID" ? "success" : "warning"}
+                                  variant={
+                                    inv.paymentStatus === "PAID"
+                                      ? "success"
+                                      : inv.paymentStatus === "PARTIALLY_PAID"
+                                      ? "warning"
+                                      : "danger"
+                                  }
                                   className="text-[10px]"
                                 >
                                   {inv.paymentStatus}
@@ -804,10 +812,21 @@ export function CustomersView({ userRole }: { userRole?: string }) {
                               </p>
                             </div>
 
-                            <div className="text-right">
-                              <span className="font-bold text-foreground text-sm">
+                            <div className="text-right space-y-0.5">
+                              <span className="font-bold text-foreground text-sm block">
                                 {formatCurrency(inv.total)}
                               </span>
+                              {inv.balanceAmount && inv.balanceAmount > 0 ? (
+                                <span className="text-[11px] font-semibold text-rose-600 block">
+                                  Due: {formatCurrency(inv.balanceAmount)}
+                                </span>
+                              ) : null}
+                              <a
+                                href={`/invoices?search=${encodeURIComponent(inv.invoiceNumber)}`}
+                                className="text-[10px] text-primary hover:underline font-medium inline-block"
+                              >
+                                View in Billing &rarr;
+                              </a>
                             </div>
                           </div>
                         ))

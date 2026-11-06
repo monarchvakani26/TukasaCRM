@@ -81,6 +81,8 @@ export async function GET(
       id: inv._id.toString(),
       invoiceNumber: inv.invoiceNumber,
       total: inv.total,
+      paidAmount: inv.paidAmount ?? (inv.paymentStatus === "PAID" ? inv.total : 0),
+      balanceAmount: inv.balanceAmount ?? 0,
       paymentStatus: inv.paymentStatus,
       paymentMethod: inv.paymentMethod || "UNSPECIFIED",
       itemsCount: inv.items?.length || 0,

@@ -3,19 +3,21 @@ import { connectToDatabase } from "@/lib/db/mongodb";
 import { Invoice } from "@/lib/db/models/Invoice";
 import { Customer } from "@/lib/db/models/Customer";
 import { Appointment } from "@/lib/db/models/Appointment";
+import { Service } from "@/lib/db/models/Service";
+import { getNextInvoiceNumber } from "@/lib/db/models/Counter";
 import { requireAuthUser } from "@/lib/auth/permissions";
 import { apiSuccess, apiError } from "@/lib/api-response";
-import { normalizePhone, generateInvoiceNumber } from "@/lib/utils";
+import { normalizePhone } from "@/lib/utils";
+import { calculateInvoiceFinancials } from "@/lib/money";
 import { z } from "zod";
 
 export const dynamic = "force-dynamic";
 
-const InvoiceItemSchema = z.object({
-  description: z.string().min(1, "Description is required"),
+const CreateInvoiceItemSchema = z.object({
+  description: z.string().min(1, "Item description is required"),
   serviceId: z.string().optional(),
-  quantity: z.number().min(1).default(1),
-  unitPrice: z.number().min(0),
-  amount: z.number().min(0),
+  quantity: z.number().min(1, "Quantity must be at least 1").default(1),
+  unitPrice: z.number().min(0, "Unit price cannot be negative"),
 });
 
 const CreateInvoiceSchema = z.object({
@@ -23,40 +25,64 @@ const CreateInvoiceSchema = z.object({
   customerName: z.string().optional(),
   customerPhone: z.string().optional(),
   appointmentId: z.string().optional(),
-  items: z.array(InvoiceItemSchema).min(1, "At least one item is required"),
-  subtotal: z.number().min(0),
-  discount: z.number().min(0).default(0),
-  tax: z.number().min(0).default(0),
-  total: z.number().min(0),
-  paymentStatus: z.enum(["PENDING", "PAID", "PARTIAL", "REFUNDED"]).default("PAID"),
+  items: z.array(CreateInvoiceItemSchema).min(1, "At least one item is required"),
+  discountType: z.enum(["FLAT", "PERCENTAGE"]).default("FLAT"),
+  discountValue: z.number().min(0).default(0),
+  taxRate: z.number().min(0).max(100).default(0), // Configurable: 0, 5, 18, etc.
+  paidAmount: z.number().min(0).default(0),
   paymentMethod: z.enum(["UPI", "CASH", "CARD", "ONLINE"]).optional(),
   notes: z.string().max(1000).optional(),
 });
 
 export async function GET(req: NextRequest) {
   try {
-    await requireAuthUser(["OWNER", "RECEPTIONIST"]);
+    const user = await requireAuthUser(["OWNER", "RECEPTIONIST"]);
     await connectToDatabase();
 
     const { searchParams } = new URL(req.url);
     const page = Math.max(1, parseInt(searchParams.get("page") || "1", 10));
-    const limit = Math.min(100, Math.max(1, parseInt(searchParams.get("limit") || "20", 10)));
+    const limit = Math.min(100, Math.max(1, parseInt(searchParams.get("limit") || "15", 10)));
     const status = searchParams.get("status")?.trim();
     const paymentMethod = searchParams.get("paymentMethod")?.trim();
     const search = searchParams.get("search")?.trim() || "";
+    const date = searchParams.get("date")?.trim();
 
     const query: any = {};
-    if (status && status !== "ALL") query.paymentStatus = status;
-    if (paymentMethod && paymentMethod !== "ALL") query.paymentMethod = paymentMethod;
+    if (status && status !== "ALL") {
+      query.paymentStatus = status;
+    }
+    if (paymentMethod && paymentMethod !== "ALL") {
+      query["payments.method"] = paymentMethod;
+    }
+
+    if (date) {
+      // Filter by date range (start of day to end of day UTC/IST)
+      const startOfDay = new Date(`${date}T00:00:00.000Z`);
+      const endOfDay = new Date(`${date}T23:59:59.999Z`);
+      query.createdAt = { $gte: startOfDay, $lte: endOfDay };
+    }
+
     if (search) {
+      const normalized = normalizePhone(search);
+      // Search by invoiceNumber or matching customer
+      const matchingCustomers = await Customer.find({
+        $or: [
+          { name: { $regex: search, $options: "i" } },
+          { phone: { $regex: normalized || search, $options: "i" } },
+        ],
+      }).select("_id");
+
+      const customerIds = matchingCustomers.map((c) => c._id);
+
       query.$or = [
         { invoiceNumber: { $regex: search, $options: "i" } },
+        { customerId: { $in: customerIds } },
       ];
     }
 
     const skip = (page - 1) * limit;
 
-    const [invoices, totalCount, allInvoicesMetrics] = await Promise.all([
+    const [invoices, totalCount, aggregateMetrics] = await Promise.all([
       Invoice.find(query)
         .populate({ path: "customerId", model: Customer, select: "name phone" })
         .populate({ path: "appointmentId", model: Appointment, select: "bookingReference date startTime" })
@@ -69,7 +95,9 @@ export async function GET(req: NextRequest) {
         {
           $group: {
             _id: "$paymentStatus",
-            totalAmount: { $sum: "$total" },
+            totalBilled: { $sum: "$total" },
+            totalPaid: { $sum: "$paidAmount" },
+            totalBalance: { $sum: "$balanceAmount" },
             count: { $sum: 1 },
           },
         },
@@ -78,14 +106,13 @@ export async function GET(req: NextRequest) {
 
     let totalBilled = 0;
     let totalCollected = 0;
-    let totalPending = 0;
+    let totalOutstanding = 0;
 
-    for (const m of allInvoicesMetrics) {
-      totalBilled += m.totalAmount || 0;
-      if (m._id === "PAID") {
-        totalCollected += m.totalAmount || 0;
-      } else if (m._id === "PENDING" || m._id === "PARTIAL") {
-        totalPending += m.totalAmount || 0;
+    for (const m of aggregateMetrics) {
+      if (m._id !== "REFUNDED") {
+        totalBilled += m.totalBilled || 0;
+        totalCollected += m.totalPaid || 0;
+        totalOutstanding += m.totalBalance || 0;
       }
     }
 
@@ -97,16 +124,22 @@ export async function GET(req: NextRequest) {
         id: inv._id.toString(),
         invoiceNumber: inv.invoiceNumber,
         customerId: customer?._id?.toString() || "",
-        customerName: customer?.name || "Walk-In Customer",
+        customerName: customer?.name || "Walk-In Guest",
         customerPhone: customer?.phone || "",
         appointmentReference: appointment?.bookingReference || null,
+        itemsCount: inv.items?.length || 0,
         items: inv.items,
         subtotal: inv.subtotal,
         discount: inv.discount,
-        tax: inv.tax,
+        discountType: inv.discountType,
+        taxRate: inv.taxRate,
+        taxAmount: inv.taxAmount,
         total: inv.total,
+        paidAmount: inv.paidAmount,
+        balanceAmount: inv.balanceAmount,
         paymentStatus: inv.paymentStatus,
-        paymentMethod: inv.paymentMethod || "UNSPECIFIED",
+        paymentMethod: inv.paymentMethod || (inv.payments?.[0]?.method) || "UNSPECIFIED",
+        payments: inv.payments || [],
         paidAt: inv.paidAt ? inv.paidAt.toISOString() : null,
         notes: inv.notes || "",
         createdAt: inv.createdAt.toISOString(),
@@ -116,22 +149,22 @@ export async function GET(req: NextRequest) {
     return apiSuccess({
       invoices: formatted,
       metrics: {
-        totalBilled,
-        totalCollected,
-        totalPending,
-        totalInvoicesCount: totalCount,
+        totalBilled: Math.round(totalBilled * 100) / 100,
+        totalCollected: Math.round(totalCollected * 100) / 100,
+        totalOutstanding: Math.round(totalOutstanding * 100) / 100,
+        totalCount,
       },
       pagination: {
         page,
         limit,
         totalCount,
-        totalPages: Math.ceil(totalCount / limit),
+        totalPages: Math.ceil(totalCount / limit) || 1,
       },
     });
   } catch (error: any) {
     console.error("Invoices list error:", error);
-    if (error.message?.includes("UNAUTHORIZED")) {
-      return apiError("Unauthorized", "UNAUTHORIZED", 401);
+    if (error.message?.includes("UNAUTHORIZED") || error.message?.includes("FORBIDDEN")) {
+      return apiError("Unauthorized to view financial records", "FORBIDDEN", 403);
     }
     return apiError("Failed to fetch invoices", "SERVER_ERROR", 500);
   }
@@ -139,7 +172,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    await requireAuthUser(["OWNER", "RECEPTIONIST"]);
+    const user = await requireAuthUser(["OWNER", "RECEPTIONIST"]);
     await connectToDatabase();
 
     const body = await req.json().catch(() => null);
@@ -147,7 +180,7 @@ export async function POST(req: NextRequest) {
 
     if (!parsed.success) {
       return apiError(
-        "Invalid invoice details",
+        "Invalid invoice parameters",
         "VALIDATION_ERROR",
         400,
         parsed.error.format()
@@ -160,104 +193,181 @@ export async function POST(req: NextRequest) {
       customerPhone,
       appointmentId,
       items,
-      subtotal,
-      discount,
-      tax,
-      total,
-      paymentStatus,
+      discountType,
+      discountValue,
+      taxRate,
+      paidAmount,
       paymentMethod,
       notes,
     } = parsed.data;
 
-    // 1. Resolve Customer
-    let resolvedCustomerId = customerId;
+    // 1. Validate Appointment if provided (Business Rule: Validate appointment status & prevent duplicates)
+    let appointmentDoc: any = null;
+    if (appointmentId) {
+      appointmentDoc = await Appointment.findById(appointmentId);
+      if (!appointmentDoc) {
+        return apiError("Referenced appointment does not exist", "APPOINTMENT_NOT_FOUND", 404);
+      }
 
-    if (!resolvedCustomerId) {
-      if (!customerName || !customerPhone) {
+      if (appointmentDoc.status === "CANCELLED") {
         return apiError(
-          "Customer must be selected or provided with Name & Mobile number",
-          "BAD_REQUEST",
+          "Cannot generate invoice for a cancelled appointment",
+          "INVALID_APPOINTMENT_STATUS",
           400
         );
       }
 
-      const normalized = normalizePhone(customerPhone);
-      let customer = await Customer.findOne({ phone: normalized });
+      // Check duplicate invoice for this appointment
+      const existingInvoice = await Invoice.findOne({
+        appointmentId,
+        paymentStatus: { $ne: "REFUNDED" },
+      });
 
-      if (!customer) {
-        customer = await Customer.create({
-          name: customerName.trim(),
-          phone: normalized,
-          tags: ["Billing Client"],
-          totalVisits: 0,
-          totalSpend: 0,
-        });
-      }
-      resolvedCustomerId = customer._id.toString();
-    }
-
-    // 2. Generate unique sequential invoice number
-    const countThisMonth = await Invoice.countDocuments();
-    const invoiceNumber = generateInvoiceNumber(countThisMonth + 1);
-
-    const paidAt = paymentStatus === "PAID" ? new Date() : undefined;
-
-    // 3. Create Invoice
-    const invoice = await Invoice.create({
-      invoiceNumber,
-      customerId: resolvedCustomerId,
-      appointmentId: appointmentId || undefined,
-      items,
-      subtotal,
-      discount,
-      tax,
-      total,
-      paymentStatus,
-      paymentMethod: paymentMethod || undefined,
-      paidAt,
-      notes: notes?.trim() || undefined,
-    });
-
-    // 4. If paid, update customer's lifetime spend
-    if (paymentStatus === "PAID") {
-      await Customer.updateOne(
-        { _id: resolvedCustomerId },
-        {
-          $inc: {
-            totalSpend: total,
-            totalVisits: appointmentId ? 0 : 1, // Only increment visit if not already counted via appointment
-          },
-          $set: {
-            lastVisitAt: new Date(),
-          },
-        }
-      );
-
-      // If tied to an appointment, also mark appointment as completed if in service
-      if (appointmentId) {
-        await Appointment.updateOne(
-          { _id: appointmentId, status: { $ne: "COMPLETED" } },
-          { status: "COMPLETED" }
+      if (existingInvoice) {
+        return apiError(
+          `An invoice (#${existingInvoice.invoiceNumber}) has already been generated for this appointment. Duplicate invoices are prevented.`,
+          "DUPLICATE_INVOICE",
+          409,
+          { existingInvoiceId: existingInvoice._id.toString(), invoiceNumber: existingInvoice.invoiceNumber }
         );
       }
     }
 
+    // 2. Resolve Customer Record
+    let resolvedCustomerId = customerId;
+    if (!resolvedCustomerId) {
+      if (appointmentDoc && appointmentDoc.customerId) {
+        resolvedCustomerId = appointmentDoc.customerId.toString();
+      } else if (customerName && customerPhone) {
+        const normalized = normalizePhone(customerPhone);
+        let cust = await Customer.findOne({ phone: normalized });
+        if (!cust) {
+          cust = await Customer.create({
+            name: customerName.trim(),
+            phone: normalized,
+            tags: ["Walk-In Client"],
+            totalVisits: 0,
+            totalSpend: 0,
+          });
+        }
+        resolvedCustomerId = cust._id.toString();
+      } else {
+        return apiError(
+          "Customer selection or name with 10-digit phone number is required",
+          "CUSTOMER_REQUIRED",
+          400
+        );
+      }
+    }
+
+    // 3. Server-side integer-paise financial calculations (Business Rule: Precision money, avoid floats)
+    const financials = calculateInvoiceFinancials(
+      items,
+      discountType,
+      discountValue,
+      taxRate,
+      paidAmount
+    );
+
+    // Format item snapshots with exact line totals
+    const itemSnapshots = items.map((it) => {
+      const lineAmt = Math.round(it.quantity * it.unitPrice * 100) / 100;
+      return {
+        description: it.description.trim(),
+        serviceId: it.serviceId || undefined,
+        quantity: it.quantity,
+        unitPrice: it.unitPrice,
+        amount: lineAmt,
+      };
+    });
+
+    // 4. Concurrency-Safe Sequential Invoice Numbering
+    const invoiceNumber = await getNextInvoiceNumber();
+
+    // 5. Payment Entry
+    const paymentsList = [];
+    if (financials.paidAmount > 0 && paymentMethod) {
+      paymentsList.push({
+        amount: financials.paidAmount,
+        method: paymentMethod,
+        note: "Initial payment upon invoice creation",
+        recordedAt: new Date(),
+        recordedBy: user.name || user.email,
+      });
+    }
+
+    const paidAt = financials.paymentStatus === "PAID" ? new Date() : undefined;
+
+    // 6. Create Invoice with Audit Log
+    const newInvoice = await Invoice.create({
+      invoiceNumber,
+      customerId: resolvedCustomerId,
+      appointmentId: appointmentId || undefined,
+      items: itemSnapshots,
+      subtotal: financials.subtotal,
+      discount: financials.discount,
+      discountType,
+      discountValue,
+      taxRate: financials.taxRate,
+      taxAmount: financials.taxAmount,
+      total: financials.total,
+      paidAmount: financials.paidAmount,
+      balanceAmount: financials.balanceAmount,
+      paymentStatus: financials.paymentStatus,
+      paymentMethod: paymentMethod || undefined,
+      payments: paymentsList,
+      auditLog: [
+        {
+          action: "INVOICE_CREATED",
+          by: user.name || user.email || "System User",
+          timestamp: new Date(),
+          details: `Invoice created for amount ₹${financials.total} (Initial payment: ₹${financials.paidAmount})`,
+        },
+      ],
+      notes: notes?.trim() || undefined,
+      paidAt,
+    });
+
+    // 7. Post-Billing State Updates (Atomic customer and appointment updates)
+    if (financials.paidAmount > 0) {
+      await Customer.updateOne(
+        { _id: resolvedCustomerId },
+        {
+          $inc: { totalSpend: financials.paidAmount },
+          $set: { lastVisitAt: new Date() },
+        }
+      );
+    }
+
+    if (appointmentDoc && appointmentDoc.status !== "COMPLETED") {
+      appointmentDoc.status = "COMPLETED";
+      await appointmentDoc.save();
+    }
+
     return apiSuccess(
       {
-        id: invoice._id.toString(),
-        invoiceNumber: invoice.invoiceNumber,
-        total: invoice.total,
-        paymentStatus: invoice.paymentStatus,
+        id: newInvoice._id.toString(),
+        invoiceNumber: newInvoice.invoiceNumber,
+        total: newInvoice.total,
+        paidAmount: newInvoice.paidAmount,
+        balanceAmount: newInvoice.balanceAmount,
+        paymentStatus: newInvoice.paymentStatus,
         message: "Invoice created successfully",
       },
       201
     );
   } catch (error: any) {
     console.error("Create invoice error:", error);
-    if (error.message?.includes("UNAUTHORIZED")) {
-      return apiError("Unauthorized", "UNAUTHORIZED", 401);
+    if (error.code === 11000) {
+      return apiError(
+        "A duplicate invoice collision occurred. Please retry.",
+        "DUPLICATE_COLLISION",
+        409
+      );
     }
-    return apiError("Failed to generate invoice", "SERVER_ERROR", 500);
+    if (error.message?.includes("UNAUTHORIZED") || error.message?.includes("FORBIDDEN")) {
+      return apiError("Unauthorized to issue invoices", "FORBIDDEN", 403);
+    }
+    return apiError("Failed to issue invoice", "SERVER_ERROR", 500);
   }
 }
-

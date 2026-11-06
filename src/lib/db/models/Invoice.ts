@@ -1,5 +1,11 @@
 import mongoose, { Schema, Model, Document } from "mongoose";
-import { IInvoiceItem, PaymentStatus, PaymentMethod } from "@/types/models";
+import {
+  IInvoiceItem,
+  PaymentStatus,
+  PaymentMethod,
+  IInvoicePayment,
+  IInvoiceAudit,
+} from "@/types/models";
 
 export interface IInvoiceDocument extends Document {
   invoiceNumber: string;
@@ -8,10 +14,17 @@ export interface IInvoiceDocument extends Document {
   items: IInvoiceItem[];
   subtotal: number;
   discount: number;
-  tax: number;
+  discountType: "FLAT" | "PERCENTAGE";
+  discountValue: number;
+  taxRate: number;
+  taxAmount: number;
   total: number;
+  paidAmount: number;
+  balanceAmount: number;
   paymentStatus: PaymentStatus;
   paymentMethod?: PaymentMethod;
+  payments: IInvoicePayment[];
+  auditLog: IInvoiceAudit[];
   notes?: string;
   paidAt?: Date;
   createdAt: Date;
@@ -49,6 +62,55 @@ const InvoiceItemSchema = new Schema<IInvoiceItem>(
   { _id: false }
 );
 
+const InvoicePaymentSchema = new Schema<IInvoicePayment>(
+  {
+    amount: {
+      type: Number,
+      required: true,
+      min: [0.01, "Payment amount must be greater than 0"],
+    },
+    method: {
+      type: String,
+      enum: ["UPI", "CASH", "CARD", "ONLINE"],
+      required: true,
+    },
+    note: {
+      type: String,
+      trim: true,
+    },
+    recordedAt: {
+      type: Date,
+      default: Date.now,
+    },
+    recordedBy: {
+      type: String,
+      trim: true,
+    },
+  },
+  { _id: false }
+);
+
+const InvoiceAuditSchema = new Schema<IInvoiceAudit>(
+  {
+    action: {
+      type: String,
+      required: true,
+    },
+    by: {
+      type: String,
+      required: true,
+    },
+    timestamp: {
+      type: Date,
+      default: Date.now,
+    },
+    details: {
+      type: String,
+    },
+  },
+  { _id: false }
+);
+
 const InvoiceSchema = new Schema<IInvoiceDocument>(
   {
     invoiceNumber: {
@@ -62,8 +124,6 @@ const InvoiceSchema = new Schema<IInvoiceDocument>(
     appointmentId: {
       type: Schema.Types.ObjectId,
       ref: "Appointment",
-      sparse: true,
-      index: true,
     },
     customerId: {
       type: Schema.Types.ObjectId,
@@ -89,7 +149,22 @@ const InvoiceSchema = new Schema<IInvoiceDocument>(
       default: 0,
       min: 0,
     },
-    tax: {
+    discountType: {
+      type: String,
+      enum: ["FLAT", "PERCENTAGE"],
+      default: "FLAT",
+    },
+    discountValue: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    taxRate: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    taxAmount: {
       type: Number,
       default: 0,
       min: 0,
@@ -99,15 +174,33 @@ const InvoiceSchema = new Schema<IInvoiceDocument>(
       required: true,
       min: 0,
     },
+    paidAmount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    balanceAmount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
     paymentStatus: {
       type: String,
-      enum: ["PENDING", "PAID", "PARTIAL", "REFUNDED"],
-      default: "PENDING",
+      enum: ["PAID", "PARTIALLY_PAID", "UNPAID", "REFUNDED", "PENDING"],
+      default: "UNPAID",
       index: true,
     },
     paymentMethod: {
       type: String,
       enum: ["UPI", "CASH", "CARD", "ONLINE"],
+    },
+    payments: {
+      type: [InvoicePaymentSchema],
+      default: [],
+    },
+    auditLog: {
+      type: [InvoiceAuditSchema],
+      default: [],
     },
     notes: {
       type: String,
@@ -122,12 +215,23 @@ const InvoiceSchema = new Schema<IInvoiceDocument>(
   }
 );
 
+// Prevent duplicate active invoices for the same appointment
+InvoiceSchema.index(
+  { appointmentId: 1 },
+  {
+    unique: true,
+    sparse: true,
+    partialFilterExpression: {
+      appointmentId: { $exists: true },
+      paymentStatus: { $ne: "REFUNDED" },
+    },
+  }
+);
+
 InvoiceSchema.index({ customerId: 1, createdAt: -1 });
-InvoiceSchema.index({ paymentStatus: 1, createdAt: -1 });
 
 export const Invoice: Model<IInvoiceDocument> =
   mongoose.models.Invoice ||
   mongoose.model<IInvoiceDocument>("Invoice", InvoiceSchema);
 
 export default Invoice;
-

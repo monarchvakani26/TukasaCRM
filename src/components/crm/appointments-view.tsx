@@ -421,6 +421,18 @@ export function AppointmentsView({ userRole }: { userRole?: string }) {
                             </Button>
                           )}
 
+                          {apt.status === "COMPLETED" && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => window.location.assign("/invoices")}
+                              className="h-8 px-2.5 text-xs text-primary hover:bg-primary/10 gap-1"
+                              title="Invoice this appointment"
+                            >
+                              <span>Bill / Invoice</span>
+                            </Button>
+                          )}
+
                           {apt.status !== "COMPLETED" &&
                             apt.status !== "CANCELLED" && (
                               <Button
