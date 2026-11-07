@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import mongoose from "mongoose";
 import { getWhatsAppConfig } from "@/config/whatsapp";
 import { verifyMetaWebhookSignature } from "@/lib/whatsapp/signature";
 import { connectToDatabase } from "@/lib/db/mongodb";
@@ -123,60 +124,154 @@ export async function POST(req: NextRequest) {
             }
 
             // Campaign Recipient Status & Exactly-Once Counter Updates
-            const recipient = await WhatsAppCampaignRecipient.findOne({ metaMessageId: metaId });
-            if (recipient) {
-              const recCurrentStatus = recipient.status;
+            // Concurrency Architecture: Uses atomic findOneAndUpdate with pre-condition status whitelist
+            // to eliminate race conditions between duplicate simultaneous webhooks and guarantee exactly-once counting.
+            let reconciledCampaignId: mongoose.Types.ObjectId | undefined;
 
-              if (statusStr === "sent" && (recCurrentStatus === "PENDING" || recCurrentStatus === "PROCESSING")) {
-                recipient.status = "SENT";
-                recipient.sentAt = timestamp;
-                await recipient.save();
-              } else if (statusStr === "delivered") {
-                if (recCurrentStatus === "SENT" || recCurrentStatus === "PROCESSING" || recCurrentStatus === "PENDING") {
-                  recipient.status = "DELIVERED";
-                  recipient.deliveredAt = timestamp;
-                  await recipient.save();
-                  // Exactly-once increment of deliveredCount
-                  await WhatsAppCampaign.updateOne(
-                    { _id: recipient.campaignId },
-                    { $inc: { deliveredCount: 1 } }
-                  );
-                } else if (recCurrentStatus === "READ" && !recipient.deliveredAt) {
-                  recipient.deliveredAt = timestamp;
-                  await recipient.save();
-                }
-              } else if (statusStr === "read") {
-                if (recCurrentStatus !== "READ") {
-                  const wasDeliveredAlready = (recCurrentStatus === "DELIVERED");
-                  recipient.status = "READ";
-                  recipient.readAt = timestamp;
-                  if (!recipient.deliveredAt) recipient.deliveredAt = timestamp;
-                  await recipient.save();
+            if (statusStr === "sent") {
+              const updated = await WhatsAppCampaignRecipient.findOneAndUpdate(
+                {
+                  metaMessageId: metaId,
+                  status: { $in: ["PENDING", "PROCESSING", "RECONCILIATION_REQUIRED"] },
+                },
+                {
+                  $set: {
+                    status: "SENT",
+                    sentAt: timestamp,
+                  },
+                },
+                { new: false }
+              );
 
-                  const incFields: Record<string, number> = { readCount: 1 };
-                  if (!wasDeliveredAlready) {
-                    incFields.deliveredCount = 1;
-                  }
-                  await WhatsAppCampaign.updateOne(
-                    { _id: recipient.campaignId },
-                    { $inc: incFields }
-                  );
+              if (updated) {
+                reconciledCampaignId = updated.campaignId as any;
+                const incFields: Record<string, number> = { sentCount: 1 };
+                if (updated.status === "RECONCILIATION_REQUIRED") {
+                  incFields.reconciliationRequiredCount = -1;
                 }
-              } else if (statusStr === "failed") {
-                if (recCurrentStatus !== "DELIVERED" && recCurrentStatus !== "READ" && recCurrentStatus !== "FAILED") {
-                  recipient.status = "FAILED";
-                  recipient.failedAt = timestamp;
-                  const err = st.errors?.[0];
-                  if (err) {
-                    recipient.error = err.title || err.message || "Message delivery failed";
-                    recipient.errorCode = String(err.code || "DELIVERY_FAILED");
-                  }
-                  await recipient.save();
-                  await WhatsAppCampaign.updateOne(
-                    { _id: recipient.campaignId },
-                    { $inc: { failedCount: 1 } }
-                  );
+                await WhatsAppCampaign.updateOne(
+                  { _id: updated.campaignId },
+                  { $inc: incFields }
+                );
+              }
+            } else if (statusStr === "delivered") {
+              const updated = await WhatsAppCampaignRecipient.findOneAndUpdate(
+                {
+                  metaMessageId: metaId,
+                  status: { $in: ["SENT", "PROCESSING", "PENDING", "RECONCILIATION_REQUIRED"] },
+                },
+                {
+                  $set: {
+                    status: "DELIVERED",
+                    deliveredAt: timestamp,
+                  },
+                },
+                { new: false }
+              );
+
+              if (updated) {
+                reconciledCampaignId = updated.campaignId as any;
+                const incFields: Record<string, number> = { deliveredCount: 1 };
+                if (updated.status === "RECONCILIATION_REQUIRED") {
+                  incFields.reconciliationRequiredCount = -1;
+                  incFields.sentCount = 1;
                 }
+                await WhatsAppCampaign.updateOne(
+                  { _id: updated.campaignId },
+                  { $inc: incFields }
+                );
+              } else {
+                // If status is already READ, just record deliveredAt if missing without incrementing counters
+                await WhatsAppCampaignRecipient.updateOne(
+                  { metaMessageId: metaId, status: "READ", deliveredAt: { $exists: false } },
+                  { $set: { deliveredAt: timestamp } }
+                );
+              }
+            } else if (statusStr === "read") {
+              const updated = await WhatsAppCampaignRecipient.findOneAndUpdate(
+                {
+                  metaMessageId: metaId,
+                  status: { $in: ["SENT", "PROCESSING", "PENDING", "DELIVERED", "RECONCILIATION_REQUIRED"] },
+                },
+                {
+                  $set: {
+                    status: "READ",
+                    readAt: timestamp,
+                  },
+                },
+                { new: false }
+              );
+
+              if (updated) {
+                reconciledCampaignId = updated.campaignId as any;
+                const incFields: Record<string, number> = { readCount: 1 };
+                if (updated.status === "RECONCILIATION_REQUIRED") {
+                  incFields.reconciliationRequiredCount = -1;
+                  incFields.sentCount = 1;
+                  incFields.deliveredCount = 1;
+                } else if (updated.status !== "DELIVERED") {
+                  // Direct transition from SENT to READ without intermediate DELIVERED webhook
+                  incFields.deliveredCount = 1;
+                }
+                await WhatsAppCampaign.updateOne(
+                  { _id: updated.campaignId },
+                  { $inc: incFields }
+                );
+              }
+            } else if (statusStr === "failed") {
+              const err = st.errors?.[0];
+              const updated = await WhatsAppCampaignRecipient.findOneAndUpdate(
+                {
+                  metaMessageId: metaId,
+                  status: { $in: ["SENT", "PROCESSING", "PENDING", "RECONCILIATION_REQUIRED"] },
+                },
+                {
+                  $set: {
+                    status: "FAILED",
+                    failedAt: timestamp,
+                    error: err?.title || err?.message || "Message delivery failed",
+                    errorCode: String(err?.code || "DELIVERY_FAILED"),
+                  },
+                },
+                { new: false }
+              );
+
+              if (updated) {
+                reconciledCampaignId = updated.campaignId as any;
+                const incFields: Record<string, number> = { failedCount: 1 };
+                if (updated.status === "RECONCILIATION_REQUIRED") {
+                  incFields.reconciliationRequiredCount = -1;
+                } else if (updated.status === "SENT") {
+                  incFields.sentCount = -1;
+                }
+                await WhatsAppCampaign.updateOne(
+                  { _id: updated.campaignId },
+                  { $inc: incFields }
+                );
+              }
+            }
+
+            // If a recipient was reconciled, check if the campaign is now fully resolved
+            if (reconciledCampaignId) {
+              const remainingUnresolved = await WhatsAppCampaignRecipient.countDocuments({
+                campaignId: reconciledCampaignId,
+                status: { $in: ["PENDING", "PROCESSING", "RECONCILIATION_REQUIRED"] },
+              });
+              if (remainingUnresolved === 0) {
+                await WhatsAppCampaign.updateOne(
+                  { _id: reconciledCampaignId, status: "PROCESSING" },
+                  {
+                    $set: { status: "COMPLETED", completedAt: new Date() },
+                    $push: {
+                      auditLog: {
+                        action: "COMPLETED",
+                        performedBy: "WEBHOOK_RECONCILIATION",
+                        timestamp: new Date(),
+                        details: "All campaign recipients resolved following webhook reconciliation. Campaign completed.",
+                      },
+                    },
+                  }
+                );
               }
             }
           }

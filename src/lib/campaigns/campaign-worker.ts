@@ -287,7 +287,8 @@ export async function processDueCampaignRecipients(
 
     // 9. PRE-DISPATCH CHECK 6 & ATOMIC COOLDOWN CHECK:
     // Concurrency guarantee: Two simultaneous campaigns targeting the same customer must not both dispatch.
-    // Atomically verify customer is not on active cooldown right now.
+    // Atomically reserve customer eligibility with an in-flight cooldown reservation.
+    const inFlightCooldownUntil = new Date(Date.now() + 60_000); // 1-minute in-flight lock
     const cooldownClaim = await Customer.findOneAndUpdate(
       {
         _id: liveCustomer._id,
@@ -301,10 +302,11 @@ export async function processDueCampaignRecipients(
       },
       {
         $set: {
+          marketingCooldownUntil: inFlightCooldownUntil,
           lastMarketingMessageAt: new Date(),
         },
       },
-      { new: true }
+      { new: false } // returns document before update to preserve original cooldown state
     );
 
     if (!cooldownClaim) {
@@ -336,6 +338,19 @@ export async function processDueCampaignRecipients(
 
     if (!tokenResult.acquired) {
       // Global rate limit exhausted and wait timed out; release recipient back to PENDING
+      // AND release the in-flight cooldown reservation so failed-before-dispatch does NOT leave an incorrect cooldown
+      if (cooldownClaim.marketingCooldownUntil) {
+        await Customer.updateOne(
+          { _id: liveCustomer._id },
+          { $set: { marketingCooldownUntil: cooldownClaim.marketingCooldownUntil } }
+        );
+      } else {
+        await Customer.updateOne(
+          { _id: liveCustomer._id },
+          { $unset: { marketingCooldownUntil: "" } }
+        );
+      }
+
       recipient.status = "PENDING";
       recipient.lockedAt = undefined;
       recipient.lockedBy = undefined;
@@ -370,11 +385,14 @@ export async function processDueCampaignRecipients(
       recipient.error = `Ambiguous dispatch outcome: ${dispatchErr.message || "Network timeout"}. Manual or status reconciliation required before retry.`;
       await recipient.save();
 
-      // Enforce 7-day safety cooldown on customer so customer is not spammed while pending reconciliation
+      // Enforce 7-day safety cooldown on customer using $max so it never shortens an existing longer cooldown
       const safetyCooldownUntil = new Date(Date.now() + GLOBAL_MARKETING_COOLDOWN_DAYS * 86400000);
       await Customer.updateOne(
         { _id: liveCustomer._id },
-        { $set: { marketingCooldownUntil: safetyCooldownUntil, lastMarketingMessageAt: new Date() } }
+        {
+          $max: { marketingCooldownUntil: safetyCooldownUntil },
+          $set: { lastMarketingMessageAt: new Date() },
+        }
       );
 
       await WhatsAppCampaign.updateOne(
@@ -403,15 +421,13 @@ export async function processDueCampaignRecipients(
       recipient.sentAt = new Date();
       await recipient.save();
 
-      // Set global 7-day marketing cooldown on customer
+      // Set global 7-day marketing cooldown on customer using $max so it never shortens an existing longer cooldown
       const cooldownUntil = new Date(Date.now() + GLOBAL_MARKETING_COOLDOWN_DAYS * 86400000);
       await Customer.updateOne(
         { _id: liveCustomer._id },
         {
-          $set: {
-            marketingCooldownUntil: cooldownUntil,
-            lastMarketingMessageAt: new Date(),
-          },
+          $max: { marketingCooldownUntil: cooldownUntil },
+          $set: { lastMarketingMessageAt: new Date() },
         }
       );
 
@@ -450,14 +466,14 @@ export async function processDueCampaignRecipients(
     }
   }
 
-  // 13. Campaign Completion Check
+  // 13. Campaign Completion Check: Cannot complete while unresolved recipients remain
   for (const campaignId of activeCampaignIds) {
-    const remainingPending = await WhatsAppCampaignRecipient.countDocuments({
+    const unresolvedCount = await WhatsAppCampaignRecipient.countDocuments({
       campaignId,
-      status: { $in: ["PENDING", "PROCESSING"] },
+      status: { $in: ["PENDING", "PROCESSING", "RECONCILIATION_REQUIRED"] },
     });
 
-    if (remainingPending === 0) {
+    if (unresolvedCount === 0) {
       await WhatsAppCampaign.updateOne(
         { _id: campaignId, status: "PROCESSING" },
         {
@@ -470,7 +486,7 @@ export async function processDueCampaignRecipients(
               action: "COMPLETED",
               performedBy: "SYSTEM_WORKER",
               timestamp: new Date(),
-              details: "All recipients processed. Campaign transitioned to COMPLETED.",
+              details: "All recipients processed and resolved. Campaign transitioned to COMPLETED.",
             },
           },
         }

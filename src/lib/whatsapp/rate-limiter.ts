@@ -10,6 +10,7 @@ export interface TokenAcquisitionResult {
   maxTokens: number;
   windowKey: string;
   waitMs: number;
+  assignedSlotMs?: number;
 }
 
 /**
@@ -112,8 +113,92 @@ export async function tryAcquireMarketingToken(
 }
 
 /**
+ * Atomically reserves a sequential, non-overlapping dispatch time slot across distributed workers.
+ *
+ * Algorithm:
+ * Uses a MongoDB aggregation pipeline inside findOneAndUpdate on the shared collection:
+ * nextSlotMs = Math.max(existing.nextSlotMs || 0, now) + minSpacingMs
+ *
+ * Assigned slot for this worker = updatedDoc.nextSlotMs - minSpacingMs.
+ * 
+ * Guarantees:
+ * 1. Concurrency Safety: Handled atomically by MongoDB engine document write locking.
+ * 2. Slot Uniqueness: Every simultaneous worker receives a unique slot separated by at least minSpacingMs.
+ * 3. Rolling Window Cap: With minSpacingMs >= 100ms, no more than 10 dispatches can ever occur in any 1-second rolling window.
+ */
+export async function reserveMarketingDispatchSlot(
+  minSpacingMs = 100,
+  maxRetries = 3
+): Promise<{ assignedSlotMs: number; delayMs: number }> {
+  await connectToDatabase();
+
+  const collection = SystemRateLimit.collection;
+  const now = Date.now();
+
+  // Ensure document exists (idempotent init)
+  try {
+    await collection.updateOne(
+      { key: "mktg_dispatch_pacing" },
+      {
+        $setOnInsert: {
+          key: "mktg_dispatch_pacing",
+          tokensUsed: 0,
+          maxTokens: 10,
+          windowSeconds: 1,
+          nextSlotMs: 0,
+          expiresAt: new Date(now + 120_000),
+        },
+      },
+      { upsert: true }
+    );
+  } catch (err: any) {
+    if (!err.message?.includes("E11000") && err.code !== 11000) {
+      throw err;
+    }
+  }
+
+  for (let attempt = 1; attempt <= maxRetries; attempt++) {
+    try {
+      const callTime = Date.now();
+      const updated = await collection.findOneAndUpdate(
+        { key: "mktg_dispatch_pacing" },
+        [
+          {
+            $set: {
+              nextSlotMs: {
+                $add: [
+                  { $max: [{ $ifNull: ["$nextSlotMs", 0] }, callTime] },
+                  minSpacingMs,
+                ],
+              },
+              expiresAt: new Date(callTime + 120_000),
+            },
+          },
+        ],
+        { returnDocument: "after" }
+      );
+
+      const nextSlotMs = (updated as any)?.value ? (updated as any).value.nextSlotMs : (updated as any)?.nextSlotMs;
+      if (typeof nextSlotMs !== "number") {
+        throw new Error("Failed to reserve dispatch slot: nextSlotMs is not numeric");
+      }
+
+      const assignedSlotMs = nextSlotMs - minSpacingMs;
+      const delayMs = Math.max(0, assignedSlotMs - Date.now());
+
+      return { assignedSlotMs, delayMs };
+    } catch (err: any) {
+      if (attempt === maxRetries) throw err;
+      await new Promise((r) => setTimeout(r, 20 * attempt));
+    }
+  }
+
+  throw new Error("Failed to reserve marketing dispatch slot after retries");
+}
+
+/**
  * Acquires a token, optionally waiting for window rollover if currently exhausted.
- * Includes distributed pacing support to prevent boundary bursts across concurrent workers.
+ * Includes atomic distributed pacing support to prevent boundary bursts across concurrent workers.
  */
 export async function acquireMarketingDispatchToken(options?: {
   limitPerSec?: number;
@@ -131,30 +216,24 @@ export async function acquireMarketingDispatchToken(options?: {
   while (true) {
     const res = await tryAcquireMarketingToken(limitPerSec);
     if (res.acquired) {
+      let assignedSlotMs = Date.now();
       if (smoothPacing) {
-        // Enforce distributed smooth pacing (min 95ms spacing between dispatches)
-        const minSpacingMs = Math.floor(1000 / limitPerSec);
-        const pacingDoc = await SystemRateLimit.findOneAndUpdate(
-          { key: "mktg_dispatch_pacing" },
-          {
-            $set: {
-              key: "mktg_dispatch_pacing",
-              lastDispatchedAt: new Date(),
-              expiresAt: new Date(Date.now() + 60_000),
-            },
-          },
-          { upsert: true, new: false }
-        );
-
-        if (pacingDoc?.lastDispatchedAt) {
-          const elapsedSinceLast = Date.now() - new Date(pacingDoc.lastDispatchedAt).getTime();
-          if (elapsedSinceLast < minSpacingMs && elapsedSinceLast >= 0) {
-            const pauseMs = minSpacingMs - elapsedSinceLast;
-            await new Promise((resolve) => setTimeout(resolve, pauseMs));
+        // Enforce atomic distributed smooth pacing (min 105ms spacing between dispatches)
+        // 105ms ensures that even with OS timer jitter, no more than 10 dispatches can ever fit in any rolling 1000ms window (10 * 105 = 1050ms > 1000ms)
+        const minSpacingMs = Math.max(105, Math.ceil(1000 / limitPerSec));
+        const slot = await reserveMarketingDispatchSlot(minSpacingMs);
+        assignedSlotMs = slot.assignedSlotMs;
+        while (Date.now() < assignedSlotMs) {
+          const remaining = assignedSlotMs - Date.now();
+          if (remaining > 0) {
+            await new Promise((resolve) => setTimeout(resolve, Math.max(1, remaining)));
           }
         }
       }
-      return res;
+      return {
+        ...res,
+        assignedSlotMs,
+      };
     }
 
     if (!waitForToken) {

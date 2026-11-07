@@ -102,7 +102,7 @@ async function runPhase3BTests() {
   // --------------------------------------------------------------------------
   console.log("--- 1. Testing Single Worker Dispatch ---");
 
-  const cust1 = await makeCustomer();
+  const cust1 = await makeCustomer({ tags: [`single_${testSuffix}`] });
   const camp1 = await createCampaignDraft({
     name: `Single Worker Test ${testSuffix}`,
     templateName: "promotional_offer",
@@ -112,7 +112,7 @@ async function runPhase3BTests() {
       validityDate: "Tomorrow",
     },
     audienceFilter: {
-      gender: cust1.gender,
+      tags: [`single_${testSuffix}`],
     },
     createdBy: ownerUser._id.toString(),
   });
