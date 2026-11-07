@@ -113,21 +113,47 @@ export async function tryAcquireMarketingToken(
 
 /**
  * Acquires a token, optionally waiting for window rollover if currently exhausted.
+ * Includes distributed pacing support to prevent boundary bursts across concurrent workers.
  */
 export async function acquireMarketingDispatchToken(options?: {
   limitPerSec?: number;
   waitForToken?: boolean;
   maxWaitMs?: number;
+  smoothPacing?: boolean;
 }): Promise<TokenAcquisitionResult> {
   const limitPerSec = options?.limitPerSec ?? DEFAULT_MARKETING_RATE_LIMIT_PER_SEC;
   const waitForToken = options?.waitForToken ?? true;
   const maxWaitMs = options?.maxWaitMs ?? 5000;
+  const smoothPacing = options?.smoothPacing ?? true;
 
   const startTime = Date.now();
 
   while (true) {
     const res = await tryAcquireMarketingToken(limitPerSec);
     if (res.acquired) {
+      if (smoothPacing) {
+        // Enforce distributed smooth pacing (min 95ms spacing between dispatches)
+        const minSpacingMs = Math.floor(1000 / limitPerSec);
+        const pacingDoc = await SystemRateLimit.findOneAndUpdate(
+          { key: "mktg_dispatch_pacing" },
+          {
+            $set: {
+              key: "mktg_dispatch_pacing",
+              lastDispatchedAt: new Date(),
+              expiresAt: new Date(Date.now() + 60_000),
+            },
+          },
+          { upsert: true, new: false }
+        );
+
+        if (pacingDoc?.lastDispatchedAt) {
+          const elapsedSinceLast = Date.now() - new Date(pacingDoc.lastDispatchedAt).getTime();
+          if (elapsedSinceLast < minSpacingMs && elapsedSinceLast >= 0) {
+            const pauseMs = minSpacingMs - elapsedSinceLast;
+            await new Promise((resolve) => setTimeout(resolve, pauseMs));
+          }
+        }
+      }
       return res;
     }
 

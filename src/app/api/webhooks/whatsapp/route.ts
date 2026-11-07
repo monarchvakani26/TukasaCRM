@@ -3,6 +3,8 @@ import { getWhatsAppConfig } from "@/config/whatsapp";
 import { verifyMetaWebhookSignature } from "@/lib/whatsapp/signature";
 import { connectToDatabase } from "@/lib/db/mongodb";
 import { WhatsAppMessageLog } from "@/lib/db/models/WhatsAppMessageLog";
+import { WhatsAppCampaign } from "@/lib/db/models/WhatsAppCampaign";
+import { WhatsAppCampaignRecipient } from "@/lib/db/models/WhatsAppCampaignRecipient";
 import { Customer } from "@/lib/db/models/Customer";
 import { normalizePhone } from "@/lib/utils";
 
@@ -118,6 +120,64 @@ export async function POST(req: NextRequest) {
               }
             } else {
               console.log(`[WhatsApp Webhook] Status event for untracked messageId: ${metaId}`);
+            }
+
+            // Campaign Recipient Status & Exactly-Once Counter Updates
+            const recipient = await WhatsAppCampaignRecipient.findOne({ metaMessageId: metaId });
+            if (recipient) {
+              const recCurrentStatus = recipient.status;
+
+              if (statusStr === "sent" && (recCurrentStatus === "PENDING" || recCurrentStatus === "PROCESSING")) {
+                recipient.status = "SENT";
+                recipient.sentAt = timestamp;
+                await recipient.save();
+              } else if (statusStr === "delivered") {
+                if (recCurrentStatus === "SENT" || recCurrentStatus === "PROCESSING" || recCurrentStatus === "PENDING") {
+                  recipient.status = "DELIVERED";
+                  recipient.deliveredAt = timestamp;
+                  await recipient.save();
+                  // Exactly-once increment of deliveredCount
+                  await WhatsAppCampaign.updateOne(
+                    { _id: recipient.campaignId },
+                    { $inc: { deliveredCount: 1 } }
+                  );
+                } else if (recCurrentStatus === "READ" && !recipient.deliveredAt) {
+                  recipient.deliveredAt = timestamp;
+                  await recipient.save();
+                }
+              } else if (statusStr === "read") {
+                if (recCurrentStatus !== "READ") {
+                  const wasDeliveredAlready = (recCurrentStatus === "DELIVERED");
+                  recipient.status = "READ";
+                  recipient.readAt = timestamp;
+                  if (!recipient.deliveredAt) recipient.deliveredAt = timestamp;
+                  await recipient.save();
+
+                  const incFields: Record<string, number> = { readCount: 1 };
+                  if (!wasDeliveredAlready) {
+                    incFields.deliveredCount = 1;
+                  }
+                  await WhatsAppCampaign.updateOne(
+                    { _id: recipient.campaignId },
+                    { $inc: incFields }
+                  );
+                }
+              } else if (statusStr === "failed") {
+                if (recCurrentStatus !== "DELIVERED" && recCurrentStatus !== "READ" && recCurrentStatus !== "FAILED") {
+                  recipient.status = "FAILED";
+                  recipient.failedAt = timestamp;
+                  const err = st.errors?.[0];
+                  if (err) {
+                    recipient.error = err.title || err.message || "Message delivery failed";
+                    recipient.errorCode = String(err.code || "DELIVERY_FAILED");
+                  }
+                  await recipient.save();
+                  await WhatsAppCampaign.updateOne(
+                    { _id: recipient.campaignId },
+                    { $inc: { failedCount: 1 } }
+                  );
+                }
+              }
             }
           }
         }

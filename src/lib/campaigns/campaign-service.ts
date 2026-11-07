@@ -324,7 +324,7 @@ export async function prepareCampaignSnapshot(
   const eligibleQuery: Record<string, any> = {
     ...baseQuery,
     whatsappConsent: "CONSENTED",
-    status: { $ne: "ARCHIVED" },
+    status: { $nin: ["BLOCKED", "INACTIVE"] },
     $or: [
       { marketingCooldownUntil: { $exists: false } },
       { marketingCooldownUntil: null },

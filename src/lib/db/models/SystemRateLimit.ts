@@ -6,6 +6,7 @@ export interface ISystemRateLimitDocument extends Document {
   maxTokens: number;
   windowSeconds: number;
   expiresAt: Date;
+  lastDispatchedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -33,6 +34,9 @@ const SystemRateLimitSchema = new Schema<ISystemRateLimitDocument>(
     expiresAt: {
       type: Date,
       required: true,
+    },
+    lastDispatchedAt: {
+      type: Date,
     },
   },
   {

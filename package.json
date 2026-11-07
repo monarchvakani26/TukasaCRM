@@ -20,6 +20,7 @@
     "test:m5:phase2": "tsx src/scripts/test-milestone5-phase2.ts",
     "test:audit:m5:p2": "tsx src/scripts/test-audit-milestone5-phase2.ts",
     "test:m5:phase3a": "tsx src/scripts/test-milestone5-phase3a.ts",
+    "test:m5:phase3b": "tsx src/scripts/test-milestone5-phase3b.ts",
     "postinstall": "node src/scripts/fix-react-pdf.cjs"
   },
   "dependencies": {
