@@ -398,8 +398,18 @@ export interface IRetentionRule {
   cooldownDays: number;
   executionTimeIST?: string;
   lastRunAt?: Date;
+  nextRunAt?: Date;
   totalTriggeredCount: number;
   totalSentCount: number;
+  lastExecutionStats?: {
+    eligibleCount: number;
+    excludedCount: number;
+    queuedCount: number;
+    failedCount: number;
+    campaignId?: string;
+    executedAt: Date;
+  };
+  executionHistory?: any[];
   createdAt: Date;
   updatedAt: Date;
 }

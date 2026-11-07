@@ -1,6 +1,19 @@
 import mongoose, { Schema, Model, Document } from "mongoose";
 import { RetentionRuleType } from "@/types/models";
 
+export interface IRetentionExecutionHistoryItem {
+  executionDate: string; // "YYYY-MM-DD"
+  executedAt: Date;
+  campaignId?: mongoose.Types.ObjectId;
+  campaignName?: string;
+  eligibleCount: number;
+  excludedCount: number;
+  queuedCount: number;
+  failedCount: number;
+  status: "SUCCESS" | "NO_ELIGIBLE_CUSTOMERS" | "FAILED" | "SKIPPED_ALREADY_EXECUTED";
+  error?: string;
+}
+
 export interface IRetentionRuleDocument extends Document {
   name: string;
   type: RetentionRuleType;
@@ -12,8 +25,18 @@ export interface IRetentionRuleDocument extends Document {
   cooldownDays: number;
   executionTimeIST: string;
   lastRunAt?: Date;
+  nextRunAt?: Date;
   totalTriggeredCount: number;
   totalSentCount: number;
+  lastExecutionStats?: {
+    eligibleCount: number;
+    excludedCount: number;
+    queuedCount: number;
+    failedCount: number;
+    campaignId?: mongoose.Types.ObjectId;
+    executedAt: Date;
+  };
+  executionHistory: IRetentionExecutionHistoryItem[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -44,7 +67,7 @@ const RetentionRuleSchema = new Schema<IRetentionRuleDocument>(
     intervalDays: {
       type: Number,
       required: [true, "Interval days is required"],
-      min: [1, "Interval must be at least 1 day"],
+      min: [0, "Interval must be non-negative"],
     },
     templateName: {
       type: String,
@@ -73,6 +96,35 @@ const RetentionRuleSchema = new Schema<IRetentionRuleDocument>(
     lastRunAt: {
       type: Date,
     },
+    nextRunAt: {
+      type: Date,
+    },
+    lastExecutionStats: {
+      eligibleCount: { type: Number, default: 0 },
+      excludedCount: { type: Number, default: 0 },
+      queuedCount: { type: Number, default: 0 },
+      failedCount: { type: Number, default: 0 },
+      campaignId: { type: Schema.Types.ObjectId, ref: "WhatsAppCampaign" },
+      executedAt: { type: Date },
+    },
+    executionHistory: [
+      {
+        executionDate: { type: String, required: true },
+        executedAt: { type: Date, required: true },
+        campaignId: { type: Schema.Types.ObjectId, ref: "WhatsAppCampaign" },
+        campaignName: { type: String },
+        eligibleCount: { type: Number, default: 0 },
+        excludedCount: { type: Number, default: 0 },
+        queuedCount: { type: Number, default: 0 },
+        failedCount: { type: Number, default: 0 },
+        status: {
+          type: String,
+          enum: ["SUCCESS", "NO_ELIGIBLE_CUSTOMERS", "FAILED", "SKIPPED_ALREADY_EXECUTED"],
+          default: "SUCCESS",
+        },
+        error: { type: String },
+      },
+    ],
     totalTriggeredCount: {
       type: Number,
       default: 0,

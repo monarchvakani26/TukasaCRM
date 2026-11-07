@@ -34,6 +34,8 @@ export interface ICustomerDocument extends Document {
   lastServiceCategory?: string;
   marketingCooldownUntil?: Date;
   lastMarketingMessageAt?: Date;
+  lastBirthdayCampaignYear?: number;
+  retentionHistory?: Map<string, Date>;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -169,6 +171,15 @@ const CustomerSchema = new Schema<ICustomerDocument>(
     },
     lastMarketingMessageAt: {
       type: Date,
+    },
+    lastBirthdayCampaignYear: {
+      type: Number,
+      index: true,
+    },
+    retentionHistory: {
+      type: Map,
+      of: Date,
+      default: () => new Map(),
     },
   },
   {

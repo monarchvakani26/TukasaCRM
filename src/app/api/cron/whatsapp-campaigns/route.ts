@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { processDueCampaignRecipients } from "@/lib/campaigns/campaign-worker";
+import { evaluateRetentionAutomations } from "@/lib/retention/retention-evaluator";
 
 export const dynamic = "force-dynamic";
 
@@ -61,7 +62,13 @@ async function handleCampaignCronExecution(req: NextRequest) {
       );
     }
 
-    // 3. Bounded Execution Limits
+    // 3. Optional Retention Automation Evaluation
+    let retentionSummary = null;
+    if (req.nextUrl.searchParams.get("evaluateRetention") === "true") {
+      retentionSummary = await evaluateRetentionAutomations({ evalDate: new Date() });
+    }
+
+    // 4. Bounded Execution Limits
     const batchSize = Math.min(
       50,
       Math.max(1, parseInt(req.nextUrl.searchParams.get("batch") || "20", 10))
@@ -76,6 +83,7 @@ async function handleCampaignCronExecution(req: NextRequest) {
     return NextResponse.json({
       success: true,
       timestamp: new Date().toISOString(),
+      retention: retentionSummary,
       ...result,
     });
   } catch (error: any) {
