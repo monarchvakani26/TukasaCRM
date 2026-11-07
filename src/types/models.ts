@@ -281,7 +281,7 @@ export type CampaignStatus =
   | "CANCELLED";
 
 export interface ICampaignAuditEntry {
-  action: "CREATED" | "EDITED" | "ACTIVATED" | "PAUSED" | "RESUMED" | "CANCELLED" | "AUTO_HALTED";
+  action: "CREATED" | "EDITED" | "ACTIVATED" | "PAUSED" | "RESUMED" | "CANCELLED" | "AUTO_HALTED" | "COMPLETED";
   performedBy: string;
   timestamp: Date;
   details?: string;

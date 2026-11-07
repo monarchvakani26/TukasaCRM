@@ -36,7 +36,7 @@ const CampaignAuditSchema = new Schema<ICampaignAuditEntry>(
   {
     action: {
       type: String,
-      enum: ["CREATED", "EDITED", "ACTIVATED", "PAUSED", "RESUMED", "CANCELLED", "AUTO_HALTED"],
+      enum: ["CREATED", "EDITED", "ACTIVATED", "PAUSED", "RESUMED", "CANCELLED", "AUTO_HALTED", "COMPLETED"],
       required: true,
     },
     performedBy: { type: String, required: true },

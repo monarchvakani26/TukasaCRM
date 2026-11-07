@@ -420,3 +420,290 @@ export async function deleteCampaignDraft(campaignId: string): Promise<{ deleted
 
   return { deletedId: campaign._id.toString() };
 }
+
+/**
+ * Pauses a SCHEDULED or PROCESSING campaign.
+ * Concurrency Safety Architecture:
+ * - Uses atomic findOneAndUpdate with status filter to prevent conflicting concurrent transitions.
+ * - Releases any unattempted worker locks safely back to PENDING.
+ * - Rejects terminal states (COMPLETED, CANCELLED).
+ */
+export async function pauseCampaign(
+  campaignId: string,
+  performedBy: string,
+  reason?: string
+): Promise<IWhatsAppCampaignDocument> {
+  await connectToDatabase();
+
+  const campaign = await WhatsAppCampaign.findById(campaignId);
+  if (!campaign) {
+    throw new Error("Campaign not found.");
+  }
+
+  if (campaign.status === "COMPLETED" || campaign.status === "CANCELLED") {
+    throw new Error(`Cannot pause campaign in terminal state '${campaign.status}'.`);
+  }
+
+  if (campaign.status === "PAUSED") {
+    throw new Error("Campaign is already paused.");
+  }
+
+  if (campaign.status !== "SCHEDULED" && campaign.status !== "PROCESSING") {
+    throw new Error(`Cannot pause campaign with status '${campaign.status}'. Only SCHEDULED or PROCESSING campaigns can be paused.`);
+  }
+
+  const previousStatus = campaign.status;
+  const updated = await WhatsAppCampaign.findOneAndUpdate(
+    {
+      _id: campaign._id,
+      status: { $in: ["SCHEDULED", "PROCESSING"] },
+    },
+    {
+      $set: {
+        status: "PAUSED",
+        pausedAt: new Date(),
+      },
+      $push: {
+        auditLog: {
+          action: "PAUSED",
+          performedBy,
+          timestamp: new Date(),
+          details: reason || `Campaign paused by ${performedBy}. Previous status: ${previousStatus}. New status: PAUSED.`,
+        },
+      },
+    },
+    { new: true }
+  );
+
+  if (!updated) {
+    throw new Error("Failed to pause campaign: conflicting concurrent lifecycle operation.");
+  }
+
+  // Release any unattempted worker locks back to PENDING so unattempted recipients are not stuck or skipped
+  await WhatsAppCampaignRecipient.updateMany(
+    {
+      campaignId: campaign._id,
+      status: "PROCESSING",
+      attempts: 0,
+    },
+    {
+      $set: {
+        status: "PENDING",
+        lockedAt: null,
+        lockedBy: null,
+      },
+    }
+  );
+
+  return updated;
+}
+
+/**
+ * Resumes a PAUSED campaign.
+ * Concurrency Safety Architecture:
+ * - Atomic conditional update requires status === 'PAUSED'.
+ * - Resets errorThresholdHit so watchdog-halted campaigns can process again.
+ * - Does not alter, delete, or duplicate recipients.
+ * - Terminal states (COMPLETED, CANCELLED) are strictly rejected.
+ */
+export async function resumeCampaign(
+  campaignId: string,
+  performedBy: string
+): Promise<IWhatsAppCampaignDocument> {
+  await connectToDatabase();
+
+  const campaign = await WhatsAppCampaign.findById(campaignId);
+  if (!campaign) {
+    throw new Error("Campaign not found.");
+  }
+
+  if (campaign.status === "COMPLETED" || campaign.status === "CANCELLED") {
+    throw new Error(`Cannot resume campaign in terminal state '${campaign.status}'.`);
+  }
+
+  if (campaign.status !== "PAUSED") {
+    throw new Error(`Only PAUSED campaigns can be resumed. Current status: '${campaign.status}'.`);
+  }
+
+  const updated = await WhatsAppCampaign.findOneAndUpdate(
+    {
+      _id: campaign._id,
+      status: "PAUSED",
+    },
+    {
+      $set: {
+        status: "PROCESSING",
+        pausedAt: null,
+        errorThresholdHit: false,
+      },
+      $push: {
+        auditLog: {
+          action: "RESUMED",
+          performedBy,
+          timestamp: new Date(),
+          details: `Campaign resumed by ${performedBy}. Previous status: PAUSED. New status: PROCESSING.`,
+        },
+      },
+    },
+    { new: true }
+  );
+
+  if (!updated) {
+    throw new Error("Failed to resume campaign: conflicting concurrent lifecycle operation.");
+  }
+
+  return updated;
+}
+
+/**
+ * Cancels a campaign.
+ * Concurrency Safety Architecture:
+ * - Atomic conditional update allows cancellation from DRAFT, SCHEDULED, PROCESSING, or PAUSED.
+ * - Terminal state: Once CANCELLED, campaign cannot be resumed or modified.
+ * - Releases unattempted worker locks.
+ * - Preserves all dispatch-attempted and ambiguous records for reconciliation.
+ * - Never deletes recipient records or reverses recorded customer cooldowns.
+ */
+export async function cancelCampaign(
+  campaignId: string,
+  performedBy: string,
+  reason?: string
+): Promise<IWhatsAppCampaignDocument> {
+  await connectToDatabase();
+
+  const campaign = await WhatsAppCampaign.findById(campaignId);
+  if (!campaign) {
+    throw new Error("Campaign not found.");
+  }
+
+  if (campaign.status === "COMPLETED" || campaign.status === "CANCELLED") {
+    throw new Error(`Cannot cancel campaign in terminal state '${campaign.status}'.`);
+  }
+
+  const previousStatus = campaign.status;
+  const updated = await WhatsAppCampaign.findOneAndUpdate(
+    {
+      _id: campaign._id,
+      status: { $in: ["DRAFT", "SCHEDULED", "PROCESSING", "PAUSED"] },
+    },
+    {
+      $set: {
+        status: "CANCELLED",
+      },
+      $push: {
+        auditLog: {
+          action: "CANCELLED",
+          performedBy,
+          timestamp: new Date(),
+          details: reason || `Campaign cancelled by ${performedBy}. Previous status: ${previousStatus}. New status: CANCELLED.`,
+        },
+      },
+    },
+    { new: true }
+  );
+
+  if (!updated) {
+    throw new Error("Failed to cancel campaign: conflicting concurrent lifecycle operation.");
+  }
+
+  // Release any unattempted worker locks safely
+  await WhatsAppCampaignRecipient.updateMany(
+    {
+      campaignId: campaign._id,
+      status: "PROCESSING",
+      attempts: 0,
+    },
+    {
+      $set: {
+        status: "PENDING",
+        lockedAt: null,
+        lockedBy: null,
+      },
+    }
+  );
+
+  return updated;
+}
+
+/**
+ * Failure-Rate Watchdog:
+ * Evaluates campaign failure rate: failedCount / (sentCount + failedCount) > 5% after >= 20 actual dispatch attempts.
+ *
+ * Strict Rules:
+ * - Evaluates ONLY after at least 20 actual dispatch attempts (sentCount + failedCount >= 20).
+ * - SKIPPED and RECONCILIATION_REQUIRED recipients are NEVER counted in the denominator or as failures.
+ * - Uses atomic findOneAndUpdate with errorThresholdHit: { $ne: true } to guarantee exactly-once watchdog pause
+ *   even under high-concurrency competing worker dispatches.
+ */
+export async function evaluateCampaignFailureWatchdog(
+  campaignId: string | mongoose.Types.ObjectId
+): Promise<{ triggered: boolean; failureRate?: number; totalAttempts?: number; campaign?: IWhatsAppCampaignDocument | null }> {
+  await connectToDatabase();
+
+  const campaign = await WhatsAppCampaign.findById(campaignId);
+  if (!campaign || campaign.status !== "PROCESSING" || campaign.errorThresholdHit) {
+    return { triggered: false };
+  }
+
+  const sent = campaign.sentCount || 0;
+  const failed = campaign.failedCount || 0;
+  const totalAttempts = sent + failed;
+
+  if (totalAttempts < 20) {
+    return { triggered: false, totalAttempts };
+  }
+
+  const failureRate = failed / totalAttempts;
+  if (failureRate <= 0.05) {
+    return { triggered: false, failureRate, totalAttempts };
+  }
+
+  // Failure rate exceeded 5% after >= 20 attempts!
+  // Concurrency Architecture: Atomic conditional update with errorThresholdHit: { $ne: true }
+  // guarantees exactly-once watchdog pause even if multiple concurrent workers evaluate simultaneously.
+  const updated = await WhatsAppCampaign.findOneAndUpdate(
+    {
+      _id: campaign._id,
+      status: "PROCESSING",
+      errorThresholdHit: { $ne: true },
+    },
+    {
+      $set: {
+        status: "PAUSED",
+        pausedAt: new Date(),
+        errorThresholdHit: true,
+        lastError: `Automatic watchdog halt: failure rate ${(failureRate * 100).toFixed(2)}% (${failed}/${totalAttempts} attempts) exceeded 5% threshold after ${totalAttempts} attempts.`,
+      },
+      $push: {
+        auditLog: {
+          action: "AUTO_HALTED",
+          performedBy: "FAILURE_WATCHDOG",
+          timestamp: new Date(),
+          details: `Automatic watchdog halt triggered: failure rate ${(failureRate * 100).toFixed(2)}% (${failed} failed out of ${totalAttempts} attempts) exceeded 5% threshold. Status transitioned from PROCESSING to PAUSED.`,
+        },
+      },
+    },
+    { new: true }
+  );
+
+  if (updated) {
+    // Release any unattempted worker locks safely back to PENDING
+    await WhatsAppCampaignRecipient.updateMany(
+      {
+        campaignId: campaign._id,
+        status: "PROCESSING",
+        attempts: 0,
+      },
+      {
+        $set: {
+          status: "PENDING",
+          lockedAt: null,
+          lockedBy: null,
+        },
+      }
+    );
+    return { triggered: true, failureRate, totalAttempts, campaign: updated };
+  }
+
+  return { triggered: false, failureRate, totalAttempts };
+}

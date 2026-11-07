@@ -6,6 +6,7 @@ import { Customer } from "@/lib/db/models/Customer";
 import { sendWhatsAppTemplateMessage, WhatsAppSendResult } from "@/lib/whatsapp/client";
 import { acquireMarketingDispatchToken } from "@/lib/whatsapp/rate-limiter";
 import { normalizePhone } from "@/lib/utils";
+import { evaluateCampaignFailureWatchdog } from "@/lib/campaigns/campaign-service";
 
 export const GLOBAL_MARKETING_COOLDOWN_DAYS = 7;
 export const STALE_LOCK_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
@@ -16,6 +17,7 @@ export interface CampaignWorkerOptions {
   campaignId?: string;
   maxDispatches?: number;
   simulateAmbiguousTimeoutForTest?: boolean;
+  simulateFailureForTest?: boolean;
 }
 
 export interface CampaignWorkerResult {
@@ -172,22 +174,16 @@ export async function processDueCampaignRecipients(
     // 4. PRE-DISPATCH CHECK 1: Live Campaign Status
     const campaignIdStr = recipient.campaignId.toString();
     const liveCampaign = await WhatsAppCampaign.findById(recipient.campaignId);
-    if (!liveCampaign || liveCampaign.status === "PAUSED" || liveCampaign.status === "CANCELLED") {
-      const skipReason = `CAMPAIGN_${liveCampaign?.status || "NOT_FOUND"}`;
-      recipient.status = "SKIPPED";
-      recipient.skipReason = skipReason;
+    if (!liveCampaign || liveCampaign.status === "PAUSED" || liveCampaign.status === "CANCELLED" || liveCampaign.errorThresholdHit) {
+      // Unattempted lock: release safely back to PENDING so recipient is preserved for future resume
+      recipient.status = "PENDING";
+      recipient.lockedAt = undefined;
+      recipient.lockedBy = undefined;
+      recipient.attempts = Math.max(0, recipient.attempts - 1);
       await recipient.save();
 
-      await WhatsAppCampaign.updateOne({ _id: recipient.campaignId }, { $inc: { excludedCount: 1 } });
-      summary.skipped++;
-      summary.details.push({
-        recipientId: recipient._id.toString(),
-        campaignId: campaignIdStr,
-        phone: recipient.recipientPhone,
-        status: "SKIPPED",
-        skipReason,
-      });
-      continue;
+      // Halt processing this campaign in current worker batch
+      break;
     }
 
     // 5. PRE-DISPATCH CHECK 2: Live Customer Record Re-Read
@@ -359,6 +355,29 @@ export async function processDueCampaignRecipients(
       continue;
     }
 
+    // Pre-dispatch re-check: Verify campaign was not paused/cancelled while waiting for rate limit token
+    const freshStatusCheck = await WhatsAppCampaign.findById(recipient.campaignId).select("status errorThresholdHit");
+    if (!freshStatusCheck || freshStatusCheck.status === "PAUSED" || freshStatusCheck.status === "CANCELLED" || freshStatusCheck.errorThresholdHit) {
+      if (cooldownClaim.marketingCooldownUntil) {
+        await Customer.updateOne(
+          { _id: liveCustomer._id },
+          { $set: { marketingCooldownUntil: cooldownClaim.marketingCooldownUntil } }
+        );
+      } else {
+        await Customer.updateOne(
+          { _id: liveCustomer._id },
+          { $unset: { marketingCooldownUntil: "" } }
+        );
+      }
+
+      recipient.status = "PENDING";
+      recipient.lockedAt = undefined;
+      recipient.lockedBy = undefined;
+      recipient.attempts = Math.max(0, recipient.attempts - 1);
+      await recipient.save();
+      break;
+    }
+
     // 11. SIMULATE / DISPATCH VIA WHATSAPP CLIENT
     let sendResult: WhatsAppSendResult;
     try {
@@ -367,17 +386,26 @@ export async function processDueCampaignRecipients(
         throw new Error("Simulated network timeout connecting to Meta Graph API");
       }
 
-      sendResult = await sendWhatsAppTemplateMessage({
-        recipientPhone: recipient.recipientPhone,
-        templateName: liveCampaign.templateName as any,
-        parameters: {
-          ...liveCampaign.templateParameters,
-          customerName: recipient.recipientName,
-        },
-        customerId: liveCustomer._id.toString(),
-        messageCategory: "MARKETING",
-        idempotencyKey: recipient.idempotencyKey,
-      });
+      if (options?.simulateFailureForTest) {
+        sendResult = {
+          success: false,
+          status: "FAILED",
+          error: "Simulated Meta template rejection for failure watchdog test",
+          isSimulated: true,
+        };
+      } else {
+        sendResult = await sendWhatsAppTemplateMessage({
+          recipientPhone: recipient.recipientPhone,
+          templateName: liveCampaign.templateName as any,
+          parameters: {
+            ...liveCampaign.templateParameters,
+            customerName: recipient.recipientName,
+          },
+          customerId: liveCustomer._id.toString(),
+          messageCategory: "MARKETING",
+          idempotencyKey: recipient.idempotencyKey,
+        });
+      }
     } catch (dispatchErr: any) {
       // AMBIGUOUS OUTCOME: Worker crashed or network dropped during transport
       // CRITICAL RULE: NEVER blindly retry ambiguous outcomes!
@@ -454,6 +482,13 @@ export async function processDueCampaignRecipients(
         { _id: recipient.campaignId },
         { $inc: { failedCount: 1 } }
       );
+
+      // Evaluate failure watchdog (> 5% failures after >= 20 attempts)
+      const watchdog = await evaluateCampaignFailureWatchdog(recipient.campaignId);
+      if (watchdog.triggered) {
+        // Watchdog automatically paused campaign due to error threshold; halt worker
+        break;
+      }
 
       summary.failed++;
       summary.details.push({
