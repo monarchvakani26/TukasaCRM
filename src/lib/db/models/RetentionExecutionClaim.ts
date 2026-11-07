@@ -7,6 +7,8 @@ export interface IRetentionExecutionClaimDocument extends Document {
   executionDate: string; // "YYYY-MM-DD" in Asia/Kolkata
   claimedAt: Date;
   claimedBy: string; // Worker ID or cron invocation token
+  leaseExpiresAt: Date; // Lease expiration timestamp for crash recovery
+  attempts: number; // Execution attempt count
   campaignId?: mongoose.Types.ObjectId;
   status: "CLAIMED" | "COMPLETED" | "FAILED";
   error?: string;
@@ -40,6 +42,15 @@ const RetentionExecutionClaimSchema = new Schema<IRetentionExecutionClaimDocumen
       type: String,
       required: true,
     },
+    leaseExpiresAt: {
+      type: Date,
+      required: true,
+      index: true,
+    },
+    attempts: {
+      type: Number,
+      default: 1,
+    },
     campaignId: {
       type: Schema.Types.ObjectId,
       ref: "WhatsAppCampaign",
@@ -72,3 +83,4 @@ export const RetentionExecutionClaim: Model<IRetentionExecutionClaimDocument> =
   );
 
 export default RetentionExecutionClaim;
+

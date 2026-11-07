@@ -43,6 +43,15 @@ async function runPhase3DTests() {
   await connectToDatabase();
   const testSuffix = Date.now().toString().slice(-6);
 
+  // Clean test execution claims and retention campaigns so test run is fully repeatable
+  const todayStr = getKolkataDateString(new Date());
+  await RetentionExecutionClaim.deleteMany({
+    executionDate: { $in: [todayStr, "2026-11-20", "2026-11-25", "2026-11-28"] },
+  });
+  await WhatsAppCampaign.deleteMany({
+    creationIdempotencyKey: { $regex: /^retention_/ },
+  });
+
   // Setup Owner & Staff Users
   const ownerUser =
     (await User.findOne({ role: "OWNER" })) ||
@@ -102,10 +111,10 @@ async function runPhase3DTests() {
       consentEvidence:
         consent === "CONSENTED"
           ? {
-              evidenceType: "WRITTEN_FORM",
-              referenceId: `REF-3D-${testSuffix}`,
-              recordedBy: ownerUser._id.toString(),
-            }
+            evidenceType: "WRITTEN_FORM",
+            referenceId: `REF-3D-${testSuffix}`,
+            recordedBy: ownerUser._id.toString(),
+          }
           : undefined,
       marketingCooldownUntil: overrides?.cooldownUntil,
       birthday: overrides?.birthday,
@@ -270,9 +279,9 @@ async function runPhase3DTests() {
   const resReturn = returnSummary.results.find((r) => r.ruleType === "SERVICE_REMINDER_30");
   const returnedRecip = resReturn?.campaignId
     ? await WhatsAppCampaignRecipient.findOne({
-        campaignId: resReturn.campaignId,
-        customerId: returningCust._id,
-      })
+      campaignId: resReturn.campaignId,
+      customerId: returningCust._id,
+    })
     : null;
   assert(!returnedRecip, "Customer who returned 3 days ago is strictly INELIGIBLE for outdated 30-day reminder");
   console.log("  ✓ PASS: Returning customer is strictly ineligible for outdated reminder");
@@ -293,9 +302,9 @@ async function runPhase3DTests() {
   const resCancel = cancelSummary.results.find((r) => r.ruleType === "SERVICE_REMINDER_30");
   const cancelledRecip = resCancel?.campaignId
     ? await WhatsAppCampaignRecipient.findOne({
-        campaignId: resCancel.campaignId,
-        customerId: cancelledCust._id,
-      })
+      campaignId: resCancel.campaignId,
+      customerId: cancelledCust._id,
+    })
     : null;
   assert(!cancelledRecip, "Cancelled appointment does NOT qualify customer for service reminder");
   console.log("  ✓ PASS: Only COMPLETED appointments count as service history");
@@ -376,9 +385,9 @@ async function runPhase3DTests() {
   const resCooldown = cooldownSummary.results.find((r) => r.ruleType === "SERVICE_REMINDER_30");
   const cooldownRecip = resCooldown?.campaignId
     ? await WhatsAppCampaignRecipient.findOne({
-        campaignId: resCooldown.campaignId,
-        customerId: cooldownCust._id,
-      })
+      campaignId: resCooldown.campaignId,
+      customerId: cooldownCust._id,
+    })
     : null;
   assert(!cooldownRecip, "Customer on active 7-day marketing cooldown strictly EXCLUDED from campaign");
   console.log("  ✓ PASS: Customer on active marketing cooldown excluded");
@@ -562,6 +571,106 @@ async function runPhase3DTests() {
   const ownerRes = await getRulesRoute(ownerReq);
   assert(ownerRes.status === 200, "OWNER access permitted with 200 OK");
   console.log("  ✓ PASS: OWNER-only RBAC protection strictly enforced on retention routes");
+
+  // -------------------------------------------------------------------------
+  // TEST 14: Lease Expiry and Safe Crash Recovery Mechanism
+  // -------------------------------------------------------------------------
+  console.log("\n--- 14. Testing Lease Expiry & Crash Recovery Mechanism ---");
+  const crashTestDate = new Date("2026-11-28T09:30:00.000Z");
+  const crashDateStr = getKolkataDateString(crashTestDate);
+
+  // Setup an eligible customer for crash test (completed appointment 30 days prior)
+  const crashCustomer = await makeCustomer("crash");
+  const crashStartAt = new Date(crashTestDate.getTime() - 30 * 24 * 60 * 60 * 1000);
+  const crashEndAt = new Date(crashStartAt.getTime() + 60 * 60 * 1000);
+  const crashDateStrAppt = getKolkataDateString(crashStartAt);
+  await Appointment.create({
+    bookingReference: `TUK-3D-${Date.now()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`,
+    customerId: crashCustomer._id,
+    serviceId: testService._id,
+    date: crashDateStrAppt,
+    startTime: "11:00",
+    endTime: "12:00",
+    startAt: crashStartAt,
+    endAt: crashEndAt,
+    status: "COMPLETED",
+    source: "ONLINE_BOOKING",
+    price: 1500,
+  });
+
+  // 14.1 Active lease blocks another worker
+  const activeLeaseClaim = await RetentionExecutionClaim.create({
+    ruleId: testRule!._id,
+    ruleType: testRule!.type,
+    executionDate: crashDateStr,
+    claimedAt: new Date(),
+    claimedBy: "crashed_worker_original",
+    leaseExpiresAt: new Date(Date.now() + 300000), // Active 5-min lease
+    attempts: 1,
+    status: "CLAIMED",
+  });
+
+  const activeWorkerEval = await evaluateSingleRetentionRule(testRule!, {
+    evalDate: crashTestDate,
+    workerId: "second_worker_attempt",
+    force: true,
+  });
+  assert(activeWorkerEval.skipped === true, "Active lease strictly blocks concurrent worker");
+  assert(
+    Boolean(activeWorkerEval.skipReason?.includes("ACTIVE_LEASE_HELD_BY_")),
+    `Skip reason records active lease. Got: ${activeWorkerEval.skipReason}`
+  );
+  console.log("  ✓ PASS: Active lease safely blocks concurrent workers while valid");
+
+  // 14.2 Simulate worker crash: Expired lease + Partial campaign already in MongoDB
+  const partialCampKey = `retention_${testRule!._id.toString()}_${crashDateStr}`;
+  const preExistingCampaign = await WhatsAppCampaign.create({
+    name: `[Retention] Pre-Crash Campaign - ${crashDateStr}`,
+    type: "PROMOTIONAL",
+    templateName: testRule!.templateName,
+    templateParameters: testRule!.templateParameters,
+    status: "SCHEDULED",
+    isImmutable: true,
+    scheduledFor: crashTestDate,
+    targetCount: 1,
+    eligibleCount: 1,
+    excludedCount: 0,
+    creationIdempotencyKey: partialCampKey,
+    createdBy: ownerUser._id,
+  });
+
+  // Expire the lease to simulate process death 10 minutes ago
+  activeLeaseClaim.leaseExpiresAt = new Date(Date.now() - 600000);
+  await activeLeaseClaim.save();
+
+  // Recovery worker executes evaluation
+  const recoveryEval = await evaluateSingleRetentionRule(testRule!, {
+    evalDate: crashTestDate,
+    workerId: "recovery_worker_after_crash",
+    force: true,
+  });
+
+  assert(recoveryEval.evaluated === true, "Recovery worker successfully evaluated crashed execution");
+  assert(recoveryEval.campaignId === preExistingCampaign._id.toString(), "Recovery reused pre-existing campaign");
+
+  // Verify exactly 1 campaign exists (zero duplicate creation)
+  const totalCampaignsForDate = await WhatsAppCampaign.countDocuments({
+    creationIdempotencyKey: partialCampKey,
+  });
+  assert(totalCampaignsForDate === 1, `Exactly 1 campaign exists for key. Actual: ${totalCampaignsForDate}`);
+
+  // Verify recipient was inserted idempotently
+  const recipientCount = await WhatsAppCampaignRecipient.countDocuments({
+    campaignId: preExistingCampaign._id,
+  });
+  assert(recipientCount === 1, `Exactly 1 recipient inserted without duplication. Actual: ${recipientCount}`);
+
+  // Verify claim updated to COMPLETED with incremented attempts
+  const updatedClaim = await RetentionExecutionClaim.findById(activeLeaseClaim._id);
+  assert(updatedClaim?.status === "COMPLETED", "Claim transitioned to COMPLETED after recovery");
+  assert(updatedClaim?.attempts === 2, `Claim attempts incremented to 2. Actual: ${updatedClaim?.attempts}`);
+  assert(updatedClaim?.claimedBy === "recovery_worker_after_crash", "ClaimedBy updated to recovery worker");
+  console.log("  ✓ PASS: Expired lease safely recovered from crash: zero duplicate campaigns, zero duplicate recipients");
 
   console.log("\n================================================================================");
   console.log("   ALL MILESTONE 5 PHASE 3D RETENTION & WIN-BACK TESTS PASSED (100%)           ");

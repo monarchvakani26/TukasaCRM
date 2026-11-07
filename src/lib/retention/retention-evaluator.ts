@@ -1,7 +1,10 @@
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db/mongodb";
 import { RetentionRule, IRetentionRuleDocument } from "@/lib/db/models/RetentionRule";
-import { RetentionExecutionClaim } from "@/lib/db/models/RetentionExecutionClaim";
+import {
+  RetentionExecutionClaim,
+  IRetentionExecutionClaimDocument,
+} from "@/lib/db/models/RetentionExecutionClaim";
 import { WhatsAppCampaign } from "@/lib/db/models/WhatsAppCampaign";
 import { WhatsAppCampaignRecipient } from "@/lib/db/models/WhatsAppCampaignRecipient";
 import { Customer, ICustomerDocument } from "@/lib/db/models/Customer";
@@ -34,6 +37,8 @@ export interface DailyRetentionSummary {
   totalCampaignsCreated: number;
   results: EvaluatorResult[];
 }
+
+export const RETENTION_LEASE_DURATION_MS = 5 * 60 * 1000; // 5 minutes lease for crash recovery
 
 /**
  * Checks if a customer matches a return reminder interval (30, 45, 60, or 90 days).
@@ -137,25 +142,103 @@ export async function evaluateSingleRetentionRule(
   // 2. Validate Template & Parameters
   validateCampaignTemplate(rule.templateName, rule.templateParameters);
 
-  // 3. Concurrency Safety: Atomic Claim via RetentionExecutionClaim
+  // 3. Concurrency Safety: Atomic Claim via RetentionExecutionClaim with Lease & Crash Recovery
   // Compound unique index { ruleId: 1, executionDate: 1 } guarantees exactly-once execution per day
-  let claim;
+  // Lease expiration enables safe recovery if worker crashes mid-flight without risking duplicates.
+  const now = new Date();
+  const leaseExpiresAt = new Date(now.getTime() + RETENTION_LEASE_DURATION_MS);
+  let claim: IRetentionExecutionClaimDocument | null = null;
+
   try {
     claim = await RetentionExecutionClaim.create({
       ruleId: rule._id,
       ruleType: rule.type,
       executionDate: dateStr,
+      claimedAt: now,
       claimedBy: workerId,
+      leaseExpiresAt,
+      attempts: 1,
       status: "CLAIMED",
     });
   } catch (claimErr: any) {
     if (claimErr.code === 11000) {
-      // Already claimed or executed today by another invocation
-      result.skipped = true;
-      result.skipReason = `ALREADY_EXECUTED_FOR_DATE_${dateStr}`;
-      return result;
+      // Claim record already exists for this rule on this date.
+      // Inspect existing claim to determine if safe recovery is needed or if skipped.
+      const existingClaim = await RetentionExecutionClaim.findOne({
+        ruleId: rule._id,
+        executionDate: dateStr,
+      });
+
+      if (!existingClaim) {
+        result.skipped = true;
+        result.skipReason = `CLAIM_CONFLICT_RETRY_NEEDED`;
+        return result;
+      }
+
+      // Case A: Rule was already completed for today
+      if (existingClaim.status === "COMPLETED") {
+        result.skipped = true;
+        result.skipReason = `ALREADY_EXECUTED_FOR_DATE_${dateStr}`;
+        if (existingClaim.campaignId) {
+          result.campaignId = existingClaim.campaignId.toString();
+        }
+        return result;
+      }
+
+      // Case B: Rule is actively claimed and lease has NOT expired yet
+      const isLeaseActive =
+        existingClaim.status === "CLAIMED" &&
+        existingClaim.leaseExpiresAt &&
+        existingClaim.leaseExpiresAt.getTime() > Date.now();
+
+      if (isLeaseActive) {
+        result.skipped = true;
+        result.skipReason = `ACTIVE_LEASE_HELD_BY_${existingClaim.claimedBy}`;
+        return result;
+      }
+
+      // Case C: Evaluator crash recovery / failed run reclamation
+      // The claim is FAILED or CLAIMED with an expired lease (prior worker crashed or timed out)
+      const reclaimedClaim = await RetentionExecutionClaim.findOneAndUpdate(
+        {
+          _id: existingClaim._id,
+          status: { $in: ["CLAIMED", "FAILED"] },
+          $or: [
+            { leaseExpiresAt: { $lte: new Date() } },
+            { status: "FAILED" },
+            { leaseExpiresAt: { $exists: false } },
+          ],
+        },
+        {
+          $set: {
+            claimedBy: workerId,
+            claimedAt: new Date(),
+            leaseExpiresAt: new Date(Date.now() + RETENTION_LEASE_DURATION_MS),
+            status: "CLAIMED",
+            error: undefined,
+          },
+          $inc: { attempts: 1 },
+        },
+        { new: true }
+      );
+
+      if (!reclaimedClaim) {
+        // Lost race to another worker or prior worker just completed
+        result.skipped = true;
+        result.skipReason = `ALREADY_EXECUTED_FOR_DATE_${dateStr}`;
+        return result;
+      }
+
+      claim = reclaimedClaim;
+    } else {
+      throw claimErr;
     }
-    throw claimErr;
+  }
+
+  if (!claim) {
+    result.skipped = true;
+    result.skipReason = `FAILED_TO_ACQUIRE_CLAIM`;
+    return result;
   }
 
   try {
@@ -277,32 +360,41 @@ export async function evaluateSingleRetentionRule(
 
     // 7. Create Persistent Campaign via Existing Campaign Infrastructure
     // Uses deterministic idempotency key to prevent any duplicate campaign creation
+    // If recovering from a crash after campaign creation, reuses existing campaign safely
     const campaignIdempotencyKey = `retention_${rule._id.toString()}_${dateStr}`;
     const defaultOwnerId =
       options?.ownerId || new mongoose.Types.ObjectId("000000000000000000000001");
 
-    const campaign = await WhatsAppCampaign.create({
-      name: `[Retention] ${rule.name} - ${dateStr}`,
-      type: "PROMOTIONAL",
-      templateName: rule.templateName,
-      templateParameters: rule.templateParameters,
-      status: "SCHEDULED",
-      isImmutable: true,
-      scheduledFor: evalDate,
-      targetCount: eligibleCustomers.length,
-      eligibleCount: eligibleCustomers.length,
-      excludedCount: result.excludedCount,
+    let campaign = await WhatsAppCampaign.findOne({
       creationIdempotencyKey: campaignIdempotencyKey,
-      createdBy: defaultOwnerId,
-      auditLog: [
-        {
-          action: "ACTIVATED",
-          performedBy: "RETENTION_ENGINE",
-          timestamp: new Date(),
-          details: `Retention automation generated audience snapshot with ${eligibleCustomers.length} eligible recipients.`,
-        },
-      ],
     });
+    let isNewCampaign = false;
+
+    if (!campaign) {
+      campaign = await WhatsAppCampaign.create({
+        name: `[Retention] ${rule.name} - ${dateStr}`,
+        type: "PROMOTIONAL",
+        templateName: rule.templateName,
+        templateParameters: rule.templateParameters,
+        status: "SCHEDULED",
+        isImmutable: true,
+        scheduledFor: evalDate,
+        targetCount: eligibleCustomers.length,
+        eligibleCount: eligibleCustomers.length,
+        excludedCount: result.excludedCount,
+        creationIdempotencyKey: campaignIdempotencyKey,
+        createdBy: defaultOwnerId,
+        auditLog: [
+          {
+            action: "ACTIVATED",
+            performedBy: "RETENTION_ENGINE",
+            timestamp: new Date(),
+            details: `Retention automation generated audience snapshot with ${eligibleCustomers.length} eligible recipients.`,
+          },
+        ],
+      });
+      isNewCampaign = true;
+    }
 
     // 8. Bulk-Write Persistent Recipient Records with Status PENDING
     const recipientOps = eligibleCustomers.map((cust) => ({
@@ -352,7 +444,9 @@ export async function evaluateSingleRetentionRule(
 
     // 10. Update Rule Stats & Execution History
     rule.lastRunAt = evalDate;
-    rule.totalTriggeredCount += eligibleCustomers.length;
+    if (isNewCampaign) {
+      rule.totalTriggeredCount += eligibleCustomers.length;
+    }
     rule.lastExecutionStats = {
       eligibleCount: eligibleCustomers.length,
       excludedCount: result.excludedCount,
@@ -362,7 +456,10 @@ export async function evaluateSingleRetentionRule(
       executedAt: evalDate,
     };
 
-    rule.executionHistory.unshift({
+    const existingHistoryIdx = rule.executionHistory.findIndex(
+      (h) => h.executionDate === dateStr
+    );
+    const historyEntry = {
       executionDate: dateStr,
       executedAt: evalDate,
       campaignId: campaign._id as mongoose.Types.ObjectId,
@@ -371,8 +468,14 @@ export async function evaluateSingleRetentionRule(
       excludedCount: result.excludedCount,
       queuedCount: eligibleCustomers.length,
       failedCount: 0,
-      status: "SUCCESS",
-    });
+      status: "SUCCESS" as const,
+    };
+
+    if (existingHistoryIdx >= 0) {
+      rule.executionHistory[existingHistoryIdx] = historyEntry;
+    } else {
+      rule.executionHistory.unshift(historyEntry);
+    }
 
     if (rule.executionHistory.length > 30) {
       rule.executionHistory = rule.executionHistory.slice(0, 30);
@@ -389,9 +492,11 @@ export async function evaluateSingleRetentionRule(
     result.campaignCreated = true;
     return result;
   } catch (err: any) {
-    claim.status = "FAILED";
-    claim.error = err.message || "Unknown error during retention evaluation";
-    await claim.save();
+    if (claim) {
+      claim.status = "FAILED";
+      claim.error = err.message || "Unknown error during retention evaluation";
+      await claim.save();
+    }
 
     result.error = err.message;
     throw err;
