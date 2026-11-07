@@ -1,0 +1,422 @@
+import mongoose from "mongoose";
+import { connectToDatabase } from "@/lib/db/mongodb";
+import { WhatsAppCampaign, IWhatsAppCampaignDocument } from "@/lib/db/models/WhatsAppCampaign";
+import { WhatsAppCampaignRecipient } from "@/lib/db/models/WhatsAppCampaignRecipient";
+import { SavedAudienceSegment } from "@/lib/db/models/SavedAudienceSegment";
+import { Customer } from "@/lib/db/models/Customer";
+import {
+  validateAndSanitizeAudienceFilter,
+  buildBaseAudienceQuery,
+  calculateAudienceBreakdown,
+  SegmentationBreakdown,
+} from "@/lib/segments/query-builder";
+import {
+  validateTemplateParameters,
+  isMarketingTemplate,
+  ApprovedTemplateName,
+} from "@/lib/whatsapp/templates";
+import { IAudienceFilter, RecipientDeliveryStatus } from "@/types/models";
+
+const RECIPIENT_BATCH_SIZE = 500;
+
+export interface CreateCampaignInput {
+  name: string;
+  description?: string;
+  templateName: string;
+  templateLanguage?: string;
+  templateParameters?: Record<string, string>;
+  audienceFilter?: IAudienceFilter;
+  scheduledFor?: string | Date;
+  creationIdempotencyKey?: string;
+  createdBy: string;
+}
+
+export interface UpdateCampaignInput {
+  name?: string;
+  description?: string;
+  templateName?: string;
+  templateLanguage?: string;
+  templateParameters?: Record<string, string>;
+  audienceFilter?: IAudienceFilter;
+  scheduledFor?: string | Date | null;
+  updatedBy: string;
+}
+
+/**
+ * Validates marketing template name and parameters.
+ * Dynamic recipient name is populated at dispatch; other required params must be present.
+ */
+export function validateCampaignTemplate(
+  templateName: string,
+  parameters: Record<string, any> = {}
+): void {
+  if (!templateName || typeof templateName !== "string") {
+    throw new Error("Template name is required.");
+  }
+
+  if (!isMarketingTemplate(templateName)) {
+    throw new Error(
+      `Template '${templateName}' is not an approved MARKETING template. Promotional campaigns only permit MARKETING templates.`
+    );
+  }
+
+  // Provide placeholder for recipient-level customerName during campaign definition check
+  const testParams = {
+    ...parameters,
+    customerName: parameters.customerName || "{{customerName}}",
+  };
+
+  const validation = validateTemplateParameters(templateName, testParams);
+  if (!validation.valid) {
+    throw new Error(`Template parameter validation failed: ${validation.errors.join("; ")}`);
+  }
+}
+
+/**
+ * Creates a new campaign in DRAFT status.
+ * If creationIdempotencyKey is supplied and matches an existing campaign, returns that campaign.
+ */
+export async function createCampaignDraft(input: CreateCampaignInput): Promise<{
+  campaign: IWhatsAppCampaignDocument;
+  breakdown: SegmentationBreakdown;
+  isExisting: boolean;
+}> {
+  await connectToDatabase();
+
+  // 1. Idempotency Check
+  if (input.creationIdempotencyKey) {
+    const existing = await WhatsAppCampaign.findOne({
+      creationIdempotencyKey: input.creationIdempotencyKey,
+    });
+    if (existing) {
+      const breakdown = await calculateAudienceBreakdown(existing.audienceFilter || {});
+      return { campaign: existing, breakdown, isExisting: true };
+    }
+  }
+
+  // 2. Validate Template & Parameters
+  validateCampaignTemplate(input.templateName, input.templateParameters);
+
+  // 3. Resolve & Sanitize Audience Filter
+  let effectiveFilter: IAudienceFilter = {};
+  if (input.audienceFilter?.segmentId) {
+    const savedSegment = await SavedAudienceSegment.findById(input.audienceFilter.segmentId);
+    if (!savedSegment) {
+      throw new Error(`Saved audience segment '${input.audienceFilter.segmentId}' not found.`);
+    }
+    // Deep copy criteria from saved segment at draft creation time
+    effectiveFilter = {
+      ...savedSegment.criteria,
+      segmentId: savedSegment._id.toString(),
+    };
+  } else if (input.audienceFilter) {
+    effectiveFilter = input.audienceFilter;
+  }
+
+  const sanitizedFilter = validateAndSanitizeAudienceFilter(effectiveFilter);
+
+  // 4. Calculate Audience Preview Metrics
+  const breakdown = await calculateAudienceBreakdown(sanitizedFilter);
+
+  // 5. Parse scheduled date if provided
+  let scheduledDate: Date | undefined;
+  if (input.scheduledFor) {
+    const parsed = new Date(input.scheduledFor);
+    if (isNaN(parsed.getTime())) {
+      throw new Error("Invalid scheduledFor datetime format.");
+    }
+    if (parsed <= new Date()) {
+      throw new Error("scheduledFor datetime must be in the future.");
+    }
+    scheduledDate = parsed;
+  }
+
+  // 6. Persist DRAFT campaign
+  const campaign = await WhatsAppCampaign.create({
+    name: input.name.trim(),
+    description: input.description?.trim(),
+    templateName: input.templateName.trim(),
+    templateLanguage: input.templateLanguage || "en",
+    templateParameters: input.templateParameters || {},
+    audienceFilter: sanitizedFilter,
+    status: "DRAFT",
+    isImmutable: false,
+    targetCount: breakdown.totalMatching,
+    eligibleCount: breakdown.eligibleConsented,
+    excludedCount: Math.max(0, breakdown.totalMatching - breakdown.eligibleConsented),
+    scheduledFor: scheduledDate,
+    creationIdempotencyKey: input.creationIdempotencyKey,
+    auditLog: [
+      {
+        action: "CREATED",
+        performedBy: input.createdBy,
+        timestamp: new Date(),
+        details: `Campaign draft created with initial audience preview (${breakdown.eligibleConsented} eligible, ${breakdown.totalMatching} total matching).`,
+      },
+    ],
+    createdBy: new mongoose.Types.ObjectId(input.createdBy),
+  });
+
+  return { campaign, breakdown, isExisting: false };
+}
+
+/**
+ * Updates an existing campaign draft.
+ * IMMUTABILITY RULE: Cannot modify a campaign that is already immutable or not in DRAFT status.
+ */
+export async function updateCampaignDraft(
+  campaignId: string,
+  input: UpdateCampaignInput
+): Promise<{
+  campaign: IWhatsAppCampaignDocument;
+  breakdown: SegmentationBreakdown;
+}> {
+  await connectToDatabase();
+
+  const campaign = await WhatsAppCampaign.findById(campaignId);
+  if (!campaign) {
+    throw new Error("Campaign not found.");
+  }
+
+  if (campaign.isImmutable || campaign.status !== "DRAFT") {
+    throw new Error(
+      `Campaign cannot be edited. Status is '${campaign.status}' and immutability lock is ${campaign.isImmutable}. Only mutable DRAFT campaigns can be updated.`
+    );
+  }
+
+  if (input.name !== undefined) {
+    if (!input.name.trim()) throw new Error("Campaign name cannot be empty.");
+    campaign.name = input.name.trim();
+  }
+
+  if (input.description !== undefined) {
+    campaign.description = input.description?.trim();
+  }
+
+  const newTemplate = input.templateName || campaign.templateName;
+  const newParams = input.templateParameters !== undefined ? input.templateParameters : campaign.templateParameters;
+  validateCampaignTemplate(newTemplate, newParams);
+
+  campaign.templateName = newTemplate;
+  campaign.templateParameters = newParams;
+  if (input.templateLanguage) {
+    campaign.templateLanguage = input.templateLanguage;
+  }
+
+  if (input.audienceFilter !== undefined) {
+    let effectiveFilter: IAudienceFilter = {};
+    if (input.audienceFilter.segmentId) {
+      const savedSegment = await SavedAudienceSegment.findById(input.audienceFilter.segmentId);
+      if (!savedSegment) {
+        throw new Error(`Saved audience segment '${input.audienceFilter.segmentId}' not found.`);
+      }
+      effectiveFilter = {
+        ...savedSegment.criteria,
+        segmentId: savedSegment._id.toString(),
+      };
+    } else {
+      effectiveFilter = input.audienceFilter;
+    }
+    campaign.audienceFilter = validateAndSanitizeAudienceFilter(effectiveFilter);
+  }
+
+  if (input.scheduledFor !== undefined) {
+    if (input.scheduledFor === null) {
+      campaign.scheduledFor = undefined;
+    } else {
+      const parsed = new Date(input.scheduledFor);
+      if (isNaN(parsed.getTime())) throw new Error("Invalid scheduledFor datetime format.");
+      if (parsed <= new Date()) throw new Error("scheduledFor datetime must be in the future.");
+      campaign.scheduledFor = parsed;
+    }
+  }
+
+  // Recalculate preview metrics
+  const breakdown = await calculateAudienceBreakdown(campaign.audienceFilter || {});
+  campaign.targetCount = breakdown.totalMatching;
+  campaign.eligibleCount = breakdown.eligibleConsented;
+  campaign.excludedCount = Math.max(0, breakdown.totalMatching - breakdown.eligibleConsented);
+
+  campaign.auditLog.push({
+    action: "EDITED",
+    performedBy: input.updatedBy,
+    timestamp: new Date(),
+    details: "Campaign draft settings updated.",
+  });
+
+  await campaign.save();
+  return { campaign, breakdown };
+}
+
+/**
+ * Prepares the campaign recipient snapshot.
+ *
+ * Core Guarantees:
+ * 1. Resolves audience at execution time and generates persistent WhatsAppCampaignRecipient records.
+ * 2. Locks the campaign (isImmutable = true, status = "SCHEDULED").
+ * 3. Prevents duplicate recipients via compound unique index { campaignId: 1, customerId: 1 }.
+ * 4. Subsequent changes to SavedAudienceSegment do NOT affect this prepared recipient snapshot.
+ * 5. Idempotent: repeated calls on a prepared campaign return the existing snapshot without duplicating.
+ */
+export async function prepareCampaignSnapshot(
+  campaignId: string,
+  preparedBy: string
+): Promise<{
+  campaign: IWhatsAppCampaignDocument;
+  recipientCount: number;
+  breakdown: SegmentationBreakdown;
+  alreadyPrepared: boolean;
+}> {
+  await connectToDatabase();
+
+  const campaign = await WhatsAppCampaign.findById(campaignId);
+  if (!campaign) {
+    throw new Error("Campaign not found.");
+  }
+
+  // Idempotency: If already immutable and prepared, return current state safely
+  if (campaign.isImmutable) {
+    const existingCount = await WhatsAppCampaignRecipient.countDocuments({ campaignId: campaign._id });
+    const breakdown = await calculateAudienceBreakdown(campaign.audienceFilter || {});
+    return {
+      campaign,
+      recipientCount: existingCount,
+      breakdown,
+      alreadyPrepared: true,
+    };
+  }
+
+  if (campaign.status !== "DRAFT") {
+    throw new Error(`Only DRAFT campaigns can be prepared for dispatch (Current status: '${campaign.status}').`);
+  }
+
+  // 1. Re-validate template and parameters
+  validateCampaignTemplate(campaign.templateName, campaign.templateParameters);
+
+  // 2. Resolve audience filter
+  let effectiveFilter = campaign.audienceFilter || {};
+  if (effectiveFilter.segmentId) {
+    // Re-verify segment if referenced
+    const savedSegment = await SavedAudienceSegment.findById(effectiveFilter.segmentId);
+    if (savedSegment) {
+      effectiveFilter = {
+        ...savedSegment.criteria,
+        segmentId: savedSegment._id.toString(),
+      };
+    }
+  }
+  const sanitizedFilter = validateAndSanitizeAudienceFilter(effectiveFilter);
+
+  // 3. Exact audience breakdown
+  const breakdown = await calculateAudienceBreakdown(sanitizedFilter);
+
+  // 4. Query dispatchable customers
+  // Rules:
+  // - Matches base audience criteria
+  // - whatsappConsent MUST be CONSENTED
+  // - marketingCooldownUntil must not be active at intended dispatch time
+  // - Customer status is not ARCHIVED
+  const executionTargetTime = campaign.scheduledFor && campaign.scheduledFor > new Date()
+    ? campaign.scheduledFor
+    : new Date();
+
+  const baseQuery = buildBaseAudienceQuery(sanitizedFilter);
+  const eligibleQuery: Record<string, any> = {
+    ...baseQuery,
+    whatsappConsent: "CONSENTED",
+    status: { $ne: "ARCHIVED" },
+    $or: [
+      { marketingCooldownUntil: { $exists: false } },
+      { marketingCooldownUntil: null },
+      { marketingCooldownUntil: { $lte: executionTargetTime } },
+    ],
+  };
+
+  const eligibleCustomers = await Customer.find(eligibleQuery)
+    .select("_id name phone")
+    .lean();
+
+  let generatedCount = 0;
+
+  // 5. Bulk write persistent recipient records in batches
+  for (let i = 0; i < eligibleCustomers.length; i += RECIPIENT_BATCH_SIZE) {
+    const chunk = eligibleCustomers.slice(i, i + RECIPIENT_BATCH_SIZE);
+    const operations = chunk.map((cust) => ({
+      updateOne: {
+        filter: {
+          campaignId: campaign._id,
+          customerId: cust._id,
+        },
+        update: {
+          $setOnInsert: {
+            campaignId: campaign._id,
+            customerId: cust._id,
+            recipientPhone: cust.phone,
+            recipientName: cust.name,
+            status: "PENDING" as RecipientDeliveryStatus,
+            idempotencyKey: `camp_${campaign._id.toString()}_cust_${cust._id.toString()}`,
+            attempts: 0,
+          },
+        },
+        upsert: true,
+      },
+    }));
+
+    const res = await WhatsAppCampaignRecipient.bulkWrite(operations, { ordered: false });
+    generatedCount += (res.upsertedCount || res.insertedCount || 0);
+  }
+
+  // 6. Final recipient count from database
+  const totalSnapshottedRecipients = await WhatsAppCampaignRecipient.countDocuments({
+    campaignId: campaign._id,
+  });
+
+  // 7. Lock Campaign & Mark as SCHEDULED
+  campaign.audienceFilter = sanitizedFilter;
+  campaign.targetCount = breakdown.totalMatching;
+  campaign.eligibleCount = totalSnapshottedRecipients;
+  campaign.excludedCount = Math.max(0, breakdown.totalMatching - totalSnapshottedRecipients);
+  campaign.isImmutable = true;
+  campaign.status = "SCHEDULED";
+
+  campaign.auditLog.push({
+    action: "ACTIVATED",
+    performedBy: preparedBy,
+    timestamp: new Date(),
+    details: `Audience snapshot generated: ${totalSnapshottedRecipients} recipients persisted. Campaign locked and marked SCHEDULED.`,
+  });
+
+  await campaign.save();
+
+  return {
+    campaign,
+    recipientCount: totalSnapshottedRecipients,
+    breakdown,
+    alreadyPrepared: false,
+  };
+}
+
+/**
+ * Deletes a DRAFT campaign.
+ * IMMUTABILITY RULE: Prepared / immutable campaigns cannot be deleted.
+ */
+export async function deleteCampaignDraft(campaignId: string): Promise<{ deletedId: string }> {
+  await connectToDatabase();
+
+  const campaign = await WhatsAppCampaign.findById(campaignId);
+  if (!campaign) {
+    throw new Error("Campaign not found.");
+  }
+
+  if (campaign.isImmutable || campaign.status !== "DRAFT") {
+    throw new Error(
+      `Cannot delete campaign with status '${campaign.status}' (isImmutable: ${campaign.isImmutable}). Only mutable DRAFT campaigns can be deleted.`
+    );
+  }
+
+  // Clean up any unlinked draft recipients if any
+  await WhatsAppCampaignRecipient.deleteMany({ campaignId: campaign._id });
+  await WhatsAppCampaign.deleteOne({ _id: campaign._id });
+
+  return { deletedId: campaign._id.toString() };
+}
