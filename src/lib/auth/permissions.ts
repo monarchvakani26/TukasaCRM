@@ -37,6 +37,9 @@ export function isRoleAtLeast(
  * Server-side helper to get current session and guarantee authentication
  */
 export async function getCurrentUser() {
+  if (process.env.NODE_ENV !== "production" && (global as any).__TEST_AUTH_USER__) {
+    return (global as any).__TEST_AUTH_USER__;
+  }
   const session = await getServerSession(authOptions);
   return session?.user ?? null;
 }
