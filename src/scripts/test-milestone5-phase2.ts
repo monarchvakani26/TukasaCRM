@@ -21,6 +21,8 @@
  *    - SavedAudienceSegment CRUD operations.
  */
 
+process.env.ALLOW_TEST_AUTH = "true";
+
 import { connectToDatabase } from "@/lib/db/mongodb";
 import { Customer } from "@/lib/db/models/Customer";
 import { User } from "@/lib/db/models/User";

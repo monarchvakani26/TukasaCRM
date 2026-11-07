@@ -18,6 +18,7 @@
     "test:audit:4b": "tsx src/scripts/test-audit-milestone4b.ts",
     "test:m5:phase1": "tsx src/scripts/test-milestone5-phase1.ts",
     "test:m5:phase2": "tsx src/scripts/test-milestone5-phase2.ts",
+    "test:audit:m5:p2": "tsx src/scripts/test-audit-milestone5-phase2.ts",
     "postinstall": "node src/scripts/fix-react-pdf.cjs"
   },
   "dependencies": {

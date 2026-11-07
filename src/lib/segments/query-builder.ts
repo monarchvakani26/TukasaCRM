@@ -7,6 +7,7 @@ export interface SegmentationBreakdown {
   excludedPending: number;
   excludedOptedOut: number;
   excludedOnCooldown: number;
+  excludedLegacyOrUnknown: number;
   netDispatchable: number;
 }
 
@@ -285,6 +286,18 @@ export async function calculateAudienceBreakdown(
           },
           { $count: "count" },
         ],
+        legacyOrUnknown: [
+          {
+            $match: {
+              $or: [
+                { whatsappConsent: { $exists: false } },
+                { whatsappConsent: null },
+                { whatsappConsent: { $nin: ["CONSENTED", "PENDING", "OPTED_OUT"] } },
+              ],
+            },
+          },
+          { $count: "count" },
+        ],
       },
     },
   ]);
@@ -296,6 +309,7 @@ export async function calculateAudienceBreakdown(
   const optedOutCount = facet.optedOut?.[0]?.count || 0;
   const onCooldownCount = facet.onCooldown?.[0]?.count || 0;
   const eligibleCount = facet.eligibleConsented?.[0]?.count || 0;
+  const legacyCount = facet.legacyOrUnknown?.[0]?.count || 0;
 
   return {
     totalMatching,
@@ -303,6 +317,7 @@ export async function calculateAudienceBreakdown(
     excludedPending: pendingCount,
     excludedOptedOut: optedOutCount,
     excludedOnCooldown: onCooldownCount,
+    excludedLegacyOrUnknown: legacyCount,
     netDispatchable: eligibleCount,
   };
 }

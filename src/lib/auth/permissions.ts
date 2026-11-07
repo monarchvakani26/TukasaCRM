@@ -34,14 +34,29 @@ export function isRoleAtLeast(
 }
 
 /**
- * Server-side helper to get current session and guarantee authentication
+ * Server-side helper to get current session and guarantee authentication.
+ *
+ * Security Guarantee:
+ * In production (process.env.NODE_ENV === "production"), NextAuth session verification
+ * is strictly enforced. Any test mock is completely disabled and bypassed.
+ * Even in non-production, test authentication is strictly gated behind the
+ * explicit ALLOW_TEST_AUTH === "true" environment flag set exclusively by CLI test scripts.
  */
 export async function getCurrentUser() {
-  if (process.env.NODE_ENV !== "production" && (global as any).__TEST_AUTH_USER__) {
+  if (
+    process.env.NODE_ENV !== "production" &&
+    process.env.ALLOW_TEST_AUTH === "true" &&
+    (global as any).__TEST_AUTH_USER__
+  ) {
     return (global as any).__TEST_AUTH_USER__;
   }
-  const session = await getServerSession(authOptions);
-  return session?.user ?? null;
+
+  try {
+    const session = await getServerSession(authOptions);
+    return session?.user ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /**

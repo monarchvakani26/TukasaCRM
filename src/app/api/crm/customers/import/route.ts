@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { connectToDatabase } from "@/lib/db/mongodb";
 import { Customer } from "@/lib/db/models/Customer";
+import { CustomerStatus, WhatsAppConsentStatus, WhatsAppConsentSource } from "@/types/models";
 import { requireAuthUser } from "@/lib/auth/permissions";
 import { apiSuccess, apiError } from "@/lib/api-response";
 import { normalizePhone } from "@/lib/utils";
@@ -401,41 +402,42 @@ export async function POST(req: NextRequest) {
     let updatedCount = 0;
     const writeErrors: string[] = [];
 
-    // 1. Insert NEW contacts
+    // 1. Insert NEW contacts (Idempotent upsert with $setOnInsert)
     if (newContactsToInsert.length > 0) {
       for (let i = 0; i < newContactsToInsert.length; i += BATCH_SIZE) {
         const chunk = newContactsToInsert.slice(i, i + BATCH_SIZE);
         const operations = chunk.map((item) => ({
-          insertOne: {
-            document: {
-              name: item.name,
-              phone: item.phone,
-              email: item.email,
-              gender: item.gender || "PREFER_NOT_TO_SAY",
-              birthday: item.birthday,
-              address: item.address,
-              notes: item.notes,
-              tags: item.tags && item.tags.length > 0 ? item.tags : ["Imported Contact", "Salon Client"],
-              status: "ACTIVE",
-              // CRITICAL CONSENT ENFORCEMENT: Newly imported contacts ALWAYS default to PENDING
-              whatsappConsent: "PENDING",
-              whatsappConsentSource: "IMPORT",
-              whatsappConsentUpdatedAt: new Date(),
-              totalVisits: 0,
-              totalSpend: 0,
-              createdAt: new Date(),
-              updatedAt: new Date(),
+          updateOne: {
+            filter: { phone: item.phone },
+            update: {
+              $setOnInsert: {
+                name: item.name,
+                phone: item.phone,
+                email: item.email,
+                gender: item.gender || "PREFER_NOT_TO_SAY",
+                birthday: item.birthday,
+                address: item.address,
+                notes: item.notes,
+                tags: item.tags && item.tags.length > 0 ? item.tags : ["Imported Contact", "Salon Client"],
+                status: "ACTIVE" as CustomerStatus,
+                // CRITICAL CONSENT ENFORCEMENT: Newly imported contacts ALWAYS default to PENDING
+                whatsappConsent: "PENDING" as WhatsAppConsentStatus,
+                whatsappConsentSource: "IMPORT" as WhatsAppConsentSource,
+                whatsappConsentUpdatedAt: new Date(),
+                totalVisits: 0,
+                totalSpend: 0,
+              },
             },
+            upsert: true,
           },
         }));
 
         try {
           const res = await Customer.bulkWrite(operations, { ordered: false });
-          insertedCount += res.insertedCount || 0;
+          insertedCount += (res.upsertedCount || res.insertedCount || 0);
         } catch (bulkErr: any) {
-          // Ordered: false means other documents succeeded, capture individual errors
-          if (bulkErr.result?.insertedCount) {
-            insertedCount += bulkErr.result.insertedCount;
+          if (bulkErr.result?.upsertedCount || bulkErr.result?.insertedCount) {
+            insertedCount += (bulkErr.result.upsertedCount || bulkErr.result.insertedCount || 0);
           }
           writeErrors.push(bulkErr.message || "Partial bulk insert error");
         }
@@ -447,9 +449,7 @@ export async function POST(req: NextRequest) {
       for (let i = 0; i < existingContactsToUpdate.length; i += BATCH_SIZE) {
         const chunk = existingContactsToUpdate.slice(i, i + BATCH_SIZE);
         const operations = chunk.map((item) => {
-          const setFields: any = {
-            updatedAt: new Date(),
-          };
+          const setFields: any = {};
           if (item.name) setFields.name = item.name;
           if (item.email) setFields.email = item.email;
           if (item.gender) setFields.gender = item.gender;
@@ -496,6 +496,7 @@ export async function POST(req: NextRequest) {
       updatedCount,
       skippedCount: existingContactsSkipped.length,
       writeErrorsCount: writeErrors.length,
+      sampleWriteErrors: writeErrors.slice(0, 5),
       sampleErrors: validationErrors.slice(0, 10),
       message: `Import completed: ${insertedCount} new contacts inserted with PENDING consent, ${updatedCount} updated, ${existingContactsSkipped.length} skipped.`,
     });
