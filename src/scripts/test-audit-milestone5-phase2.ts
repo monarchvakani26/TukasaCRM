@@ -197,6 +197,42 @@ async function runSecurityAudit() {
     "Both concurrent requests handled gracefully without unhandled 500 crashes"
   );
 
+  // 2.1b Simultaneous imports with duplicatePolicy: UPDATE for a new phone number
+  const concurrentUpdatePhone = makePhone("9307");
+  const updateCsvA = `Name,Phone,Email,Notes\nClient Alpha,${concurrentUpdatePhone},alpha@test.com,Notes from Alpha`;
+  const updateCsvB = `Name,Phone,Email,Notes\nClient Beta,${concurrentUpdatePhone},beta@test.com,Notes from Beta`;
+
+  const reqUpdateA = {
+    headers: new Headers({ "content-type": "application/json" }),
+    text: async () => JSON.stringify({ action: "commit", duplicatePolicy: "UPDATE", csvContent: updateCsvA }),
+  } as any;
+  const reqUpdateB = {
+    headers: new Headers({ "content-type": "application/json" }),
+    text: async () => JSON.stringify({ action: "commit", duplicatePolicy: "UPDATE", csvContent: updateCsvB }),
+  } as any;
+
+  const [resUpdateA, resUpdateB] = await Promise.all([
+    importHandler(reqUpdateA),
+    importHandler(reqUpdateB),
+  ]);
+
+  const jsonUpdateA = await resUpdateA.json();
+  const jsonUpdateB = await resUpdateB.json();
+
+  const matchingUpdateDocs = await Customer.find({ phone: concurrentUpdatePhone });
+  assert(
+    matchingUpdateDocs.length === 1,
+    `Simultaneous UPDATE imports created exactly 1 customer (Actual: ${matchingUpdateDocs.length}, zero duplicates)`
+  );
+  assert(
+    jsonUpdateA.success === true && jsonUpdateB.success === true,
+    "Both concurrent UPDATE requests handled safely without uncaught E11000 crashes"
+  );
+  assert(
+    matchingUpdateDocs[0].whatsappConsent === "PENDING",
+    "Customer strictly received PENDING consent; concurrent UPDATE cannot grant consent"
+  );
+
   // 2.2 Phone number formatting deduplication (+91, hyphenated, leading 0)
   const formatPhoneBase = makePhone("9302");
   const variedFormatCsv = `Name,Phone
@@ -700,3 +736,4 @@ runSecurityAudit().catch((err) => {
   console.error("Fatal Security Audit suite error:", err);
   process.exit(1);
 });
+

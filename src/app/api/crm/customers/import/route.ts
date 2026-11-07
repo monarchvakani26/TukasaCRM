@@ -439,7 +439,59 @@ export async function POST(req: NextRequest) {
           if (bulkErr.result?.upsertedCount || bulkErr.result?.insertedCount) {
             insertedCount += (bulkErr.result.upsertedCount || bulkErr.result.insertedCount || 0);
           }
-          writeErrors.push(bulkErr.message || "Partial bulk insert error");
+
+          // Handle concurrent E11000 duplicate key collisions safely
+          const errList: any[] = bulkErr.writeErrors || bulkErr.result?.writeErrors || [];
+          const nonCollisionErrors = errList.filter((e: any) => e.code !== 11000);
+
+          if (duplicatePolicy === "UPDATE") {
+            // If the document was inserted concurrently by another worker, retry updating profile fields
+            const collidedIndices = errList
+              .filter((e: any) => e.code === 11000)
+              .map((e: any) => e.index);
+            const collidedItems = collidedIndices
+              .map((idx: number) => chunk[idx])
+              .filter(Boolean);
+
+            if (collidedItems.length > 0) {
+              const retryOps = collidedItems.map((item) => {
+                const setFields: any = {};
+                if (item.name) setFields.name = item.name;
+                if (item.email) setFields.email = item.email;
+                if (item.gender) setFields.gender = item.gender;
+                if (item.birthday) setFields.birthday = item.birthday;
+                if (item.address) setFields.address = item.address;
+                if (item.notes) setFields.notes = item.notes;
+
+                const updateDoc: any = { $set: setFields };
+                if (item.tags && item.tags.length > 0) {
+                  updateDoc.$addToSet = { tags: { $each: item.tags } };
+                }
+
+                return {
+                  updateOne: {
+                    filter: { phone: item.phone },
+                    update: updateDoc,
+                  },
+                };
+              });
+
+              try {
+                const retryRes = await Customer.bulkWrite(retryOps, { ordered: false });
+                updatedCount += (retryRes.modifiedCount !== undefined ? retryRes.modifiedCount : retryRes.matchedCount) || 0;
+              } catch (retryErr: any) {
+                writeErrors.push(retryErr.message || "Retry update error");
+              }
+            }
+          }
+
+          if (nonCollisionErrors.length > 0) {
+            for (const ne of nonCollisionErrors) {
+              writeErrors.push(ne.errmsg || ne.message || "Bulk write error");
+            }
+          } else if (errList.length === 0 && bulkErr.code !== 11000) {
+            writeErrors.push(bulkErr.message || "Partial bulk insert error");
+          }
         }
       }
     }
