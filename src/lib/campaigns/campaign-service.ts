@@ -479,6 +479,19 @@ export async function pauseCampaign(
     throw new Error("Failed to pause campaign: conflicting concurrent lifecycle operation.");
   }
 
+  // DRAIN: Wait for any currently in-flight dispatches (holding activeDispatches lease) to complete.
+  // Since status is now PAUSED, no new worker can acquire a dispatch lease.
+  const DRAIN_TIMEOUT_MS = 5000;
+  const DRAIN_INTERVAL_MS = 50;
+  const drainStart = Date.now();
+  while (Date.now() - drainStart < DRAIN_TIMEOUT_MS) {
+    const activeCheck = await WhatsAppCampaign.findById(campaign._id).select("activeDispatches");
+    if (!activeCheck || (activeCheck.activeDispatches || 0) <= 0) {
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, DRAIN_INTERVAL_MS));
+  }
+
   // Release any unattempted worker locks back to PENDING so unattempted recipients are not stuck or skipped
   await WhatsAppCampaignRecipient.updateMany(
     {
@@ -535,6 +548,7 @@ export async function resumeCampaign(
         status: "PROCESSING",
         pausedAt: null,
         errorThresholdHit: false,
+        activeDispatches: 0,
       },
       $push: {
         auditLog: {
@@ -606,6 +620,19 @@ export async function cancelCampaign(
     throw new Error("Failed to cancel campaign: conflicting concurrent lifecycle operation.");
   }
 
+  // DRAIN: Wait for any currently in-flight dispatches (holding activeDispatches lease) to complete.
+  // Since status is now CANCELLED, no new worker can acquire a dispatch lease.
+  const DRAIN_TIMEOUT_MS = 5000;
+  const DRAIN_INTERVAL_MS = 50;
+  const drainStart = Date.now();
+  while (Date.now() - drainStart < DRAIN_TIMEOUT_MS) {
+    const activeCheck = await WhatsAppCampaign.findById(campaign._id).select("activeDispatches");
+    if (!activeCheck || (activeCheck.activeDispatches || 0) <= 0) {
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, DRAIN_INTERVAL_MS));
+  }
+
   // Release any unattempted worker locks safely
   await WhatsAppCampaignRecipient.updateMany(
     {
@@ -630,6 +657,7 @@ export async function cancelCampaign(
  * Evaluates campaign failure rate: failedCount / (sentCount + failedCount) > 5% after >= 20 actual dispatch attempts.
  *
  * Strict Rules:
+ * - Aggregates ground-truth recipient documents from WhatsAppCampaignRecipient to ensure immunity to counter skew.
  * - Evaluates ONLY after at least 20 actual dispatch attempts (sentCount + failedCount >= 20).
  * - SKIPPED and RECONCILIATION_REQUIRED recipients are NEVER counted in the denominator or as failures.
  * - Uses atomic findOneAndUpdate with errorThresholdHit: { $ne: true } to guarantee exactly-once watchdog pause
@@ -640,13 +668,39 @@ export async function evaluateCampaignFailureWatchdog(
 ): Promise<{ triggered: boolean; failureRate?: number; totalAttempts?: number; campaign?: IWhatsAppCampaignDocument | null }> {
   await connectToDatabase();
 
-  const campaign = await WhatsAppCampaign.findById(campaignId);
+  const cId = typeof campaignId === "string" ? new mongoose.Types.ObjectId(campaignId) : campaignId;
+  const campaign = await WhatsAppCampaign.findById(cId);
   if (!campaign || campaign.status !== "PROCESSING" || campaign.errorThresholdHit) {
     return { triggered: false };
   }
 
-  const sent = campaign.sentCount || 0;
-  const failed = campaign.failedCount || 0;
+  // Aggregate ground truth recipient outcomes from WhatsAppCampaignRecipient
+  // Covered index scan using compound index { campaignId: 1, status: 1 }
+  const stats = await WhatsAppCampaignRecipient.aggregate([
+    { $match: { campaignId: cId } },
+    { $group: { _id: "$status", count: { $sum: 1 } } },
+  ]);
+
+  let sent = 0;
+  let failed = 0;
+
+  if (stats.length > 0) {
+    const countByStatus: Record<string, number> = {};
+    for (const s of stats) {
+      countByStatus[s._id] = s.count;
+    }
+    // Strictly actual unique outcomes:
+    // sent: count in SENT, DELIVERED, READ
+    sent = (countByStatus["SENT"] || 0) + (countByStatus["DELIVERED"] || 0) + (countByStatus["READ"] || 0);
+    // failed: count in FAILED
+    failed = countByStatus["FAILED"] || 0;
+  } else {
+    // Fallback to campaign counters if individual recipient documents are not persisted (e.g. unit mocks)
+    sent = campaign.sentCount || 0;
+    failed = campaign.failedCount || 0;
+  }
+
+  // SKIPPED and RECONCILIATION_REQUIRED are strictly excluded from the watchdog denominator
   const totalAttempts = sent + failed;
 
   if (totalAttempts < 20) {
@@ -706,4 +760,70 @@ export async function evaluateCampaignFailureWatchdog(
   }
 
   return { triggered: false, failureRate, totalAttempts };
+}
+
+/**
+ * Reconciles campaign counters against actual recipient records in WhatsAppCampaignRecipient.
+ * Concurrency Safety Architecture:
+ * - Aggregates ground truth directly from persisted recipient documents.
+ * - Updates campaign counter fields atomically.
+ * - Idempotent and safe to run at any time.
+ */
+export async function reconcileCampaignCounters(
+  campaignId: string | mongoose.Types.ObjectId
+): Promise<{
+  sentCount: number;
+  failedCount: number;
+  deliveredCount: number;
+  readCount: number;
+  skippedCount: number;
+  reconciliationRequiredCount: number;
+  pendingCount: number;
+  processingCount: number;
+}> {
+  await connectToDatabase();
+
+  const cId = typeof campaignId === "string" ? new mongoose.Types.ObjectId(campaignId) : campaignId;
+  const stats = await WhatsAppCampaignRecipient.aggregate([
+    { $match: { campaignId: cId } },
+    { $group: { _id: "$status", count: { $sum: 1 } } },
+  ]);
+
+  const map: Record<string, number> = {};
+  for (const s of stats) {
+    map[s._id] = s.count;
+  }
+
+  const sentCount = (map["SENT"] || 0) + (map["DELIVERED"] || 0) + (map["READ"] || 0);
+  const failedCount = map["FAILED"] || 0;
+  const deliveredCount = (map["DELIVERED"] || 0) + (map["READ"] || 0);
+  const readCount = map["READ"] || 0;
+  const skippedCount = map["SKIPPED"] || 0;
+  const reconciliationRequiredCount = map["RECONCILIATION_REQUIRED"] || 0;
+  const pendingCount = map["PENDING"] || 0;
+  const processingCount = map["PROCESSING"] || 0;
+
+  await WhatsAppCampaign.updateOne(
+    { _id: cId },
+    {
+      $set: {
+        sentCount,
+        failedCount,
+        deliveredCount,
+        readCount,
+        reconciliationRequiredCount,
+      },
+    }
+  );
+
+  return {
+    sentCount,
+    failedCount,
+    deliveredCount,
+    readCount,
+    skippedCount,
+    reconciliationRequiredCount,
+    pendingCount,
+    processingCount,
+  };
 }

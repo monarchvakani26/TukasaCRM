@@ -77,6 +77,18 @@ export async function reclaimStaleCampaignLocks(staleBefore = new Date(Date.now(
     reclaimedCount++;
   }
 
+  // Reset any leaked activeDispatches on campaigns that have no actively PROCESSING recipients
+  const campaignsWithProcessing = await WhatsAppCampaignRecipient.distinct("campaignId", {
+    status: "PROCESSING",
+  });
+  await WhatsAppCampaign.updateMany(
+    {
+      _id: { $nin: campaignsWithProcessing },
+      activeDispatches: { $gt: 0 },
+    },
+    { $set: { activeDispatches: 0 } }
+  );
+
   return reclaimedCount;
 }
 
@@ -355,9 +367,24 @@ export async function processDueCampaignRecipients(
       continue;
     }
 
-    // Pre-dispatch re-check: Verify campaign was not paused/cancelled while waiting for rate limit token
-    const freshStatusCheck = await WhatsAppCampaign.findById(recipient.campaignId).select("status errorThresholdHit");
-    if (!freshStatusCheck || freshStatusCheck.status === "PAUSED" || freshStatusCheck.status === "CANCELLED" || freshStatusCheck.errorThresholdHit) {
+    // 10.5 CONCURRENCY-SAFE ATOMIC DISPATCH LEASE (DISTRIBUTED DISPATCH GATE)
+    // Atomically increments activeDispatches iff campaign is still in PROCESSING state and errorThresholdHit is false.
+    // Closes any possible race window between checking campaign status and initiating the outbound Meta transport call.
+    const dispatchLease = await WhatsAppCampaign.findOneAndUpdate(
+      {
+        _id: recipient.campaignId,
+        status: "PROCESSING",
+        errorThresholdHit: { $ne: true },
+      },
+      {
+        $inc: { activeDispatches: 1 },
+      },
+      { new: true }
+    );
+
+    if (!dispatchLease) {
+      // Campaign was PAUSED, CANCELLED, or hit error threshold right before dispatch!
+      // Roll back the in-flight cooldown reservation so customer eligibility is preserved
       if (cooldownClaim.marketingCooldownUntil) {
         await Customer.updateOne(
           { _id: liveCustomer._id },
@@ -378,126 +405,134 @@ export async function processDueCampaignRecipients(
       break;
     }
 
-    // 11. SIMULATE / DISPATCH VIA WHATSAPP CLIENT
-    let sendResult: WhatsAppSendResult;
     try {
-      if (options?.simulateAmbiguousTimeoutForTest) {
-        // Trigger simulated ambiguous network timeout
-        throw new Error("Simulated network timeout connecting to Meta Graph API");
+      // 11. SIMULATE / DISPATCH VIA WHATSAPP CLIENT
+      let sendResult: WhatsAppSendResult;
+      try {
+        if (options?.simulateAmbiguousTimeoutForTest) {
+          // Trigger simulated ambiguous network timeout
+          throw new Error("Simulated network timeout connecting to Meta Graph API");
+        }
+
+        if (options?.simulateFailureForTest) {
+          sendResult = {
+            success: false,
+            status: "FAILED",
+            error: "Simulated Meta template rejection for failure watchdog test",
+            isSimulated: true,
+          };
+        } else {
+          sendResult = await sendWhatsAppTemplateMessage({
+            recipientPhone: recipient.recipientPhone,
+            templateName: liveCampaign.templateName as any,
+            parameters: {
+              ...liveCampaign.templateParameters,
+              customerName: recipient.recipientName,
+            },
+            customerId: liveCustomer._id.toString(),
+            messageCategory: "MARKETING",
+            idempotencyKey: recipient.idempotencyKey,
+          });
+        }
+      } catch (dispatchErr: any) {
+        // AMBIGUOUS OUTCOME: Worker crashed or network dropped during transport
+        // CRITICAL RULE: NEVER blindly retry ambiguous outcomes!
+        recipient.status = "RECONCILIATION_REQUIRED";
+        recipient.error = `Ambiguous dispatch outcome: ${dispatchErr.message || "Network timeout"}. Manual or status reconciliation required before retry.`;
+        await recipient.save();
+
+        // Enforce 7-day safety cooldown on customer using $max so it never shortens an existing longer cooldown
+        const safetyCooldownUntil = new Date(Date.now() + GLOBAL_MARKETING_COOLDOWN_DAYS * 86400000);
+        await Customer.updateOne(
+          { _id: liveCustomer._id },
+          {
+            $max: { marketingCooldownUntil: safetyCooldownUntil },
+            $set: { lastMarketingMessageAt: new Date() },
+          }
+        );
+
+        await WhatsAppCampaign.updateOne(
+          { _id: recipient.campaignId },
+          { $inc: { reconciliationRequiredCount: 1 } }
+        );
+
+        summary.reconciliationRequired++;
+        summary.details.push({
+          recipientId: recipient._id.toString(),
+          campaignId: campaignIdStr,
+          phone: recipient.recipientPhone,
+          status: "RECONCILIATION_REQUIRED",
+          error: recipient.error,
+        });
+        continue;
       }
 
-      if (options?.simulateFailureForTest) {
-        sendResult = {
-          success: false,
-          status: "FAILED",
-          error: "Simulated Meta template rejection for failure watchdog test",
-          isSimulated: true,
-        };
+      // 12. EVALUATE DISPATCH OUTCOME
+      if (sendResult.success || sendResult.status === "SENT") {
+        recipient.status = "SENT";
+        recipient.metaMessageId = sendResult.metaMessageId;
+        if (sendResult.messageId) {
+          recipient.messageLogId = new mongoose.Types.ObjectId(sendResult.messageId);
+        }
+        recipient.sentAt = new Date();
+        await recipient.save();
+
+        // Set global 7-day marketing cooldown on customer using $max so it never shortens an existing longer cooldown
+        const cooldownUntil = new Date(Date.now() + GLOBAL_MARKETING_COOLDOWN_DAYS * 86400000);
+        await Customer.updateOne(
+          { _id: liveCustomer._id },
+          {
+            $max: { marketingCooldownUntil: cooldownUntil },
+            $set: { lastMarketingMessageAt: new Date() },
+          }
+        );
+
+        // Increment campaign sent count
+        await WhatsAppCampaign.updateOne(
+          { _id: recipient.campaignId },
+          { $inc: { sentCount: 1 } }
+        );
+
+        summary.succeeded++;
+        summary.details.push({
+          recipientId: recipient._id.toString(),
+          campaignId: campaignIdStr,
+          phone: recipient.recipientPhone,
+          status: "SENT",
+        });
       } else {
-        sendResult = await sendWhatsAppTemplateMessage({
-          recipientPhone: recipient.recipientPhone,
-          templateName: liveCampaign.templateName as any,
-          parameters: {
-            ...liveCampaign.templateParameters,
-            customerName: recipient.recipientName,
-          },
-          customerId: liveCustomer._id.toString(),
-          messageCategory: "MARKETING",
-          idempotencyKey: recipient.idempotencyKey,
+        recipient.status = "FAILED";
+        recipient.error = sendResult.error || "Meta rejected template dispatch";
+        recipient.failedAt = new Date();
+        await recipient.save();
+
+        await WhatsAppCampaign.updateOne(
+          { _id: recipient.campaignId },
+          { $inc: { failedCount: 1 } }
+        );
+
+        // Evaluate failure watchdog (> 5% failures after >= 20 attempts)
+        const watchdog = await evaluateCampaignFailureWatchdog(recipient.campaignId);
+        if (watchdog.triggered) {
+          // Watchdog automatically paused campaign due to error threshold; halt worker
+          break;
+        }
+
+        summary.failed++;
+        summary.details.push({
+          recipientId: recipient._id.toString(),
+          campaignId: campaignIdStr,
+          phone: recipient.recipientPhone,
+          status: "FAILED",
+          error: recipient.error,
         });
       }
-    } catch (dispatchErr: any) {
-      // AMBIGUOUS OUTCOME: Worker crashed or network dropped during transport
-      // CRITICAL RULE: NEVER blindly retry ambiguous outcomes!
-      recipient.status = "RECONCILIATION_REQUIRED";
-      recipient.error = `Ambiguous dispatch outcome: ${dispatchErr.message || "Network timeout"}. Manual or status reconciliation required before retry.`;
-      await recipient.save();
-
-      // Enforce 7-day safety cooldown on customer using $max so it never shortens an existing longer cooldown
-      const safetyCooldownUntil = new Date(Date.now() + GLOBAL_MARKETING_COOLDOWN_DAYS * 86400000);
-      await Customer.updateOne(
-        { _id: liveCustomer._id },
-        {
-          $max: { marketingCooldownUntil: safetyCooldownUntil },
-          $set: { lastMarketingMessageAt: new Date() },
-        }
-      );
-
+    } finally {
+      // ALWAYS decrement activeDispatches when transport completes or aborts
       await WhatsAppCampaign.updateOne(
         { _id: recipient.campaignId },
-        { $inc: { reconciliationRequiredCount: 1 } }
+        { $inc: { activeDispatches: -1 } }
       );
-
-      summary.reconciliationRequired++;
-      summary.details.push({
-        recipientId: recipient._id.toString(),
-        campaignId: campaignIdStr,
-        phone: recipient.recipientPhone,
-        status: "RECONCILIATION_REQUIRED",
-        error: recipient.error,
-      });
-      continue;
-    }
-
-    // 12. EVALUATE DISPATCH OUTCOME
-    if (sendResult.success || sendResult.status === "SENT") {
-      recipient.status = "SENT";
-      recipient.metaMessageId = sendResult.metaMessageId;
-      if (sendResult.messageId) {
-        recipient.messageLogId = new mongoose.Types.ObjectId(sendResult.messageId);
-      }
-      recipient.sentAt = new Date();
-      await recipient.save();
-
-      // Set global 7-day marketing cooldown on customer using $max so it never shortens an existing longer cooldown
-      const cooldownUntil = new Date(Date.now() + GLOBAL_MARKETING_COOLDOWN_DAYS * 86400000);
-      await Customer.updateOne(
-        { _id: liveCustomer._id },
-        {
-          $max: { marketingCooldownUntil: cooldownUntil },
-          $set: { lastMarketingMessageAt: new Date() },
-        }
-      );
-
-      // Increment campaign sent count
-      await WhatsAppCampaign.updateOne(
-        { _id: recipient.campaignId },
-        { $inc: { sentCount: 1 } }
-      );
-
-      summary.succeeded++;
-      summary.details.push({
-        recipientId: recipient._id.toString(),
-        campaignId: campaignIdStr,
-        phone: recipient.recipientPhone,
-        status: "SENT",
-      });
-    } else {
-      recipient.status = "FAILED";
-      recipient.error = sendResult.error || "Meta rejected template dispatch";
-      recipient.failedAt = new Date();
-      await recipient.save();
-
-      await WhatsAppCampaign.updateOne(
-        { _id: recipient.campaignId },
-        { $inc: { failedCount: 1 } }
-      );
-
-      // Evaluate failure watchdog (> 5% failures after >= 20 attempts)
-      const watchdog = await evaluateCampaignFailureWatchdog(recipient.campaignId);
-      if (watchdog.triggered) {
-        // Watchdog automatically paused campaign due to error threshold; halt worker
-        break;
-      }
-
-      summary.failed++;
-      summary.details.push({
-        recipientId: recipient._id.toString(),
-        campaignId: campaignIdStr,
-        phone: recipient.recipientPhone,
-        status: "FAILED",
-        error: recipient.error,
-      });
     }
   }
 

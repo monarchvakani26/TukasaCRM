@@ -23,6 +23,7 @@ export interface IWhatsAppCampaignDocument extends Document {
   startedAt?: Date;
   completedAt?: Date;
   pausedAt?: Date;
+  activeDispatches?: number;
   errorThresholdHit: boolean;
   lastError?: string;
   creationIdempotencyKey?: string;
@@ -143,6 +144,11 @@ const WhatsAppCampaignSchema = new Schema<IWhatsAppCampaignDocument>(
     },
     pausedAt: {
       type: Date,
+    },
+    activeDispatches: {
+      type: Number,
+      default: 0,
+      min: 0,
     },
     errorThresholdHit: {
       type: Boolean,

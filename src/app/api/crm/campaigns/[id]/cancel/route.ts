@@ -38,3 +38,4 @@ export async function POST(
     return apiError(error.message || "Failed to cancel campaign", "BAD_REQUEST", 400);
   }
 }
+

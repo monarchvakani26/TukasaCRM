@@ -123,6 +123,12 @@ WhatsAppCampaignRecipientSchema.index(
   { unique: true }
 );
 
+// STATUS AGGREGATION INDEX: Rapid status counts and watchdog evaluation
+WhatsAppCampaignRecipientSchema.index({
+  campaignId: 1,
+  status: 1,
+});
+
 // WORKER POLLING INDEX: Atomic batch lock queries
 WhatsAppCampaignRecipientSchema.index({
   status: 1,

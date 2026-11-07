@@ -8,6 +8,7 @@ import { WhatsAppCampaign } from "@/lib/db/models/WhatsAppCampaign";
 import { WhatsAppCampaignRecipient } from "@/lib/db/models/WhatsAppCampaignRecipient";
 import { Customer } from "@/lib/db/models/Customer";
 import { normalizePhone } from "@/lib/utils";
+import { evaluateCampaignFailureWatchdog } from "@/lib/campaigns/campaign-service";
 
 export const dynamic = "force-dynamic";
 
@@ -248,6 +249,9 @@ export async function POST(req: NextRequest) {
                   { _id: updated.campaignId },
                   { $inc: incFields }
                 );
+
+                // Trigger failure watchdog evaluation if campaign is in PROCESSING state
+                await evaluateCampaignFailureWatchdog(updated.campaignId);
               }
             }
 
