@@ -20,12 +20,15 @@ import {
   ChevronRight,
   UserCheck,
   ShieldAlert,
+  UploadCloud,
 } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatCurrency, formatDate } from "@/lib/utils";
+import { ContactImportModal } from "@/components/crm/contact-import-modal";
+import { SegmentsView } from "@/components/crm/segments-view";
 
 interface CustomerListItem {
   id: string;
@@ -110,6 +113,8 @@ export function CustomersView({ userRole }: { userRole?: string }) {
   // Add / Edit Modal state
   const [showAddModal, setShowAddModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [showSegmentsModal, setShowSegmentsModal] = useState(false);
   const [editingCustomerId, setEditingCustomerId] = useState<string | null>(null);
 
   // Form Fields
@@ -125,6 +130,7 @@ export function CustomersView({ userRole }: { userRole?: string }) {
   const [formError, setFormError] = useState<string | null>(null);
 
   const isStaffOnly = userRole === "STAFF";
+  const isOwner = userRole === "OWNER";
 
   const fetchCustomers = useCallback(
     async (pageToLoad = 1, searchQuery = search, status = statusFilter) => {
@@ -382,7 +388,7 @@ export function CustomersView({ userRole }: { userRole?: string }) {
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
             size="sm"
@@ -393,6 +399,30 @@ export function CustomersView({ userRole }: { userRole?: string }) {
             <RefreshCw className="h-4 w-4" />
             <span>Refresh</span>
           </Button>
+
+          {isOwner && (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setShowSegmentsModal(true)}
+                className="gap-1.5 text-xs h-9"
+              >
+                <Users className="h-4 w-4 text-primary" />
+                <span>Audience Segments</span>
+              </Button>
+
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setShowImportModal(true)}
+                className="gap-1.5 text-xs h-9"
+              >
+                <UploadCloud className="h-4 w-4 text-emerald-600" />
+                <span>Import Contacts</span>
+              </Button>
+            </>
+          )}
 
           {!isStaffOnly && (
             <Button
@@ -1152,6 +1182,26 @@ export function CustomersView({ userRole }: { userRole?: string }) {
                 </Button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Contact Import Modal (Owner Only) */}
+      {isOwner && (
+        <ContactImportModal
+          isOpen={showImportModal}
+          onClose={() => setShowImportModal(false)}
+          onSuccess={() => {
+            fetchCustomers(1);
+          }}
+        />
+      )}
+
+      {/* Saved Audience Segments Modal (Owner Only) */}
+      {isOwner && showSegmentsModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-150">
+          <div className="w-full max-w-4xl bg-card border border-border rounded-2xl shadow-2xl p-6 max-h-[90vh] overflow-y-auto">
+            <SegmentsView isModal onClose={() => setShowSegmentsModal(false)} />
           </div>
         </div>
       )}

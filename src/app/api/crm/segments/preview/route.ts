@@ -13,7 +13,7 @@ export async function POST(req: NextRequest) {
     await connectToDatabase();
 
     const body = await req.json().catch(() => ({}));
-    const rawFilter = body.filter || body;
+    const rawFilter = body.filter || body.criteria || body;
 
     let sanitizedFilter;
     try {

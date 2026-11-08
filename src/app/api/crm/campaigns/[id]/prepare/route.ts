@@ -17,7 +17,10 @@ export async function POST(
     const authUser = await requireAuthUser(["OWNER"]);
     await connectToDatabase();
 
-    const result = await prepareCampaignSnapshot(params.id, authUser.userId);
+    const result = await prepareCampaignSnapshot(
+      params.id,
+      (authUser as any).id || (authUser as any).userId || "OWNER"
+    );
 
     return apiSuccess({
       campaign: result.campaign,

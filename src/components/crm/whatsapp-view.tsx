@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from "react";
 import { RetentionView } from "@/components/crm/retention-view";
+import { CampaignsView } from "@/components/crm/campaigns-view";
 import {
   MessageSquare,
   Send,
@@ -103,7 +104,7 @@ export function WhatsAppView({ userRole }: { userRole?: string }) {
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
 
   // Tab & Scheduled Queue State
-  const [activeTab, setActiveTab] = useState<"LOGS" | "QUEUE" | "RETENTION">("LOGS");
+  const [activeTab, setActiveTab] = useState<"LOGS" | "QUEUE" | "CAMPAIGNS" | "RETENTION">("LOGS");
   const [scheduledJobs, setScheduledJobs] = useState<any[]>([]);
   const [jobCounts, setJobCounts] = useState({
     PENDING: 0,
@@ -514,17 +515,31 @@ export function WhatsAppView({ userRole }: { userRole?: string }) {
         </button>
 
         {userRole === "OWNER" && (
-          <button
-            onClick={() => setActiveTab("RETENTION")}
-            className={`pb-3 flex items-center gap-2 border-b-2 transition-colors ${
-              activeTab === "RETENTION"
-                ? "border-emerald-600 text-emerald-600 font-bold"
-                : "border-transparent text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            <RotateCcw className="h-4 w-4" />
-            <span>Retention & Win-Back Automations</span>
-          </button>
+          <>
+            <button
+              onClick={() => setActiveTab("CAMPAIGNS")}
+              className={`pb-3 flex items-center gap-2 border-b-2 transition-colors ${
+                activeTab === "CAMPAIGNS"
+                  ? "border-emerald-600 text-emerald-600 font-bold"
+                  : "border-transparent text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <Send className="h-4 w-4" />
+              <span>Promotional Campaigns</span>
+            </button>
+
+            <button
+              onClick={() => setActiveTab("RETENTION")}
+              className={`pb-3 flex items-center gap-2 border-b-2 transition-colors ${
+                activeTab === "RETENTION"
+                  ? "border-emerald-600 text-emerald-600 font-bold"
+                  : "border-transparent text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <RotateCcw className="h-4 w-4" />
+              <span>Retention & Win-Back Automations</span>
+            </button>
+          </>
         )}
       </div>
 
@@ -1002,7 +1017,8 @@ export function WhatsAppView({ userRole }: { userRole?: string }) {
         </div>
       )}
 
-      {activeTab === "RETENTION" && <RetentionView />}
+      {activeTab === "CAMPAIGNS" && userRole === "OWNER" && <CampaignsView />}
+      {activeTab === "RETENTION" && userRole === "OWNER" && <RetentionView />}
 
       {/* Modal: Send Test Message */}
       {showTestModal && (

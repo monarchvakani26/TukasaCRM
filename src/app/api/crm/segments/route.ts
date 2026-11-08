@@ -86,7 +86,7 @@ export async function POST(req: NextRequest) {
       cachedTotalCount: breakdown.totalMatching,
       cachedEligibleCount: breakdown.eligibleConsented,
       lastCalculatedAt: new Date(),
-      createdBy: authUser.userId,
+      createdBy: (authUser as any).id || (authUser as any).userId,
     });
 
     return apiSuccess(

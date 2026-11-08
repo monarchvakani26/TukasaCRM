@@ -92,7 +92,7 @@ export async function POST(req: NextRequest) {
     const { campaign, breakdown, isExisting } = await createCampaignDraft({
       ...parsed.data,
       scheduledFor: parsed.data.scheduledFor || undefined,
-      createdBy: authUser.userId,
+      createdBy: (authUser as any).id || (authUser as any).userId,
     });
 
     return apiSuccess(
