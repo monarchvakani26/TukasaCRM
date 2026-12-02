@@ -1,0 +1,29 @@
+services:
+  - type: web
+    name: tukasa-salon-crm-demo
+    runtime: node
+    plan: free
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm run start
+    healthCheckPath: /login
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "20"
+      - key: WHATSAPP_SIMULATION_MODE
+        value: "true"
+      - key: MONGODB_URI
+        sync: false
+      - key: NEXTAUTH_URL
+        sync: false
+      - key: ALLOWED_BOOKING_ORIGINS
+        sync: false
+      - key: NEXTAUTH_SECRET
+        generateValue: true
+      - key: CRON_SECRET
+        generateValue: true
+      - key: WHATSAPP_APP_SECRET
+        generateValue: true
+      - key: WHATSAPP_WEBHOOK_VERIFY_TOKEN
+        generateValue: true

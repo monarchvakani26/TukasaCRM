@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db/mongodb";
 import { WhatsAppCampaign } from "@/lib/db/models/WhatsAppCampaign";
@@ -418,10 +419,17 @@ async function runPhase3CAudit() {
           },
         ],
       };
+      const webhookSecret = process.env.WHATSAPP_APP_SECRET || "test_audit_phase3c_webhook_secret";
+      process.env.WHATSAPP_APP_SECRET = webhookSecret;
+      const bodyStr = JSON.stringify(payload);
+      const sig = `sha256=${crypto.createHmac("sha256", webhookSecret).update(bodyStr).digest("hex")}`;
       return new NextRequest("http://localhost:3000/api/webhooks/whatsapp", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        headers: {
+          "Content-Type": "application/json",
+          "x-hub-signature-256": sig,
+        },
+        body: bodyStr,
       });
     }
 

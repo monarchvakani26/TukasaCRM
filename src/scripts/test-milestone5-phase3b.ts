@@ -528,6 +528,7 @@ async function runPhase3BTests() {
     });
 
     const secret = process.env.WHATSAPP_APP_SECRET || "tukasa_salon_app_secret";
+    process.env.WHATSAPP_APP_SECRET = secret;
     const sig = createHmac("sha256", secret).update(payload).digest("hex");
 
     return {

@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db/mongodb";
 import { WhatsAppCampaign } from "@/lib/db/models/WhatsAppCampaign";
@@ -369,10 +370,20 @@ async function runAudit() {
     ],
   };
 
+  const webhookSecret = process.env.WHATSAPP_APP_SECRET || "test_audit_phase3b_webhook_secret";
+  process.env.WHATSAPP_APP_SECRET = webhookSecret;
+
+  const signBody = (bodyStr: string) =>
+    `sha256=${crypto.createHmac("sha256", webhookSecret).update(bodyStr).digest("hex")}`;
+
+  const bodyStr1 = JSON.stringify(webhookPayload);
   const req = new NextRequest("http://localhost:3000/api/webhooks/whatsapp", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(webhookPayload),
+    headers: {
+      "Content-Type": "application/json",
+      "x-hub-signature-256": signBody(bodyStr1),
+    },
+    body: bodyStr1,
   });
   await handleWebhook(req);
 
@@ -426,15 +437,24 @@ async function runAudit() {
     ],
   };
 
+  const readBodyStr = JSON.stringify(readWebhookPayload);
+  const readSig = signBody(readBodyStr);
+
   const req1 = new NextRequest("http://localhost:3000/api/webhooks/whatsapp", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(readWebhookPayload),
+    headers: {
+      "Content-Type": "application/json",
+      "x-hub-signature-256": readSig,
+    },
+    body: readBodyStr,
   });
   const req2 = new NextRequest("http://localhost:3000/api/webhooks/whatsapp", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(readWebhookPayload),
+    headers: {
+      "Content-Type": "application/json",
+      "x-hub-signature-256": readSig,
+    },
+    body: readBodyStr,
   });
 
   await Promise.all([handleWebhook(req1), handleWebhook(req2)]);
@@ -450,8 +470,11 @@ async function runAudit() {
   // Send a delayed "delivered" webhook after recipient is already in READ status
   const delayedDeliveredReq = new NextRequest("http://localhost:3000/api/webhooks/whatsapp", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(webhookPayload),
+    headers: {
+      "Content-Type": "application/json",
+      "x-hub-signature-256": signBody(bodyStr1),
+    },
+    body: bodyStr1,
   });
   await handleWebhook(delayedDeliveredReq);
 

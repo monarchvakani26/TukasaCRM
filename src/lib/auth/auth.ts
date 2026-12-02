@@ -5,6 +5,12 @@ import { connectToDatabase } from "@/lib/db/mongodb";
 import { User } from "@/lib/db/models/User";
 import { env } from "@/config/env";
 import { LoginSchema } from "@/types/api";
+import {
+  extractClientIpFromHeaders,
+  checkLoginRateLimit,
+  recordFailedLoginAttempt,
+  clearFailedLoginAttempts,
+} from "@/lib/rate-limit";
 
 export const authOptions: NextAuthOptions = {
   session: {
@@ -23,29 +29,41 @@ export const authOptions: NextAuthOptions = {
         email: { label: "Email", type: "email", placeholder: "salon@tukasa.com" },
         password: { label: "Password", type: "password" },
       },
-      async authorize(credentials) {
+      async authorize(credentials, req) {
+        await connectToDatabase();
+
+        const clientIp = extractClientIpFromHeaders(req?.headers);
+        const rawEmail =
+          typeof credentials?.email === "string"
+            ? credentials.email.trim().toLowerCase()
+            : undefined;
+
+        const throttle = await checkLoginRateLimit(clientIp, rawEmail);
+        if (!throttle.allowed) {
+          throw new Error(
+            "Too many failed login attempts. Please wait a few minutes and try again."
+          );
+        }
+
         const parsed = LoginSchema.safeParse(credentials);
         if (!parsed.success) {
+          await recordFailedLoginAttempt(clientIp, rawEmail);
           throw new Error("Invalid email or password format");
         }
 
-        await connectToDatabase();
-
+        const normalizedEmail = parsed.data.email.trim().toLowerCase();
         const user = await User.findOne({
-          email: parsed.data.email.toLowerCase(),
+          email: normalizedEmail,
         }).select("+passwordHash");
 
         if (!user) {
-          // Constant time comparison to prevent timing attacks
+          // Constant time comparison to prevent timing / email enumeration attacks
           await bcrypt.compare(
             parsed.data.password,
             "$2a$10$abcdefghijklmnopqrstuuABCDEFGHIJKLMNOPQRSTUVWXYZ12345"
           );
+          await recordFailedLoginAttempt(clientIp, normalizedEmail);
           throw new Error("Invalid credentials");
-        }
-
-        if (user.status !== "ACTIVE") {
-          throw new Error("Account has been deactivated. Please contact the salon owner.");
         }
 
         const isPasswordMatch = await bcrypt.compare(
@@ -54,8 +72,16 @@ export const authOptions: NextAuthOptions = {
         );
 
         if (!isPasswordMatch) {
+          await recordFailedLoginAttempt(clientIp, normalizedEmail);
           throw new Error("Invalid credentials");
         }
+
+        if (user.status !== "ACTIVE") {
+          await recordFailedLoginAttempt(clientIp, normalizedEmail);
+          throw new Error("Account has been deactivated. Please contact the salon owner.");
+        }
+
+        await clearFailedLoginAttempts(clientIp, normalizedEmail);
 
         // Update last login timestamp asynchronously
         User.updateOne({ _id: user._id }, { lastLoginAt: new Date() }).exec();

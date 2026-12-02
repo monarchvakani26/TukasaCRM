@@ -2,6 +2,9 @@
   "name": "tukasa-salon-crm",
   "version": "0.1.0",
   "private": true,
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
@@ -28,6 +31,7 @@
     "test:m6:phase1": "tsx src/scripts/test-milestone6-phase1.ts",
     "test:m6:phase2": "tsx src/scripts/test-milestone6-phase2.ts",
     "test:m6:phase3": "tsx src/scripts/test-milestone6-phase3.ts",
+    "test:deploy:phase1": "tsx src/scripts/test-deploy-phase1-security.ts",
     "postinstall": "node src/scripts/fix-react-pdf.cjs"
   },
   "dependencies": {

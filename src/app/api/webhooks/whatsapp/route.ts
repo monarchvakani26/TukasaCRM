@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import mongoose from "mongoose";
 import { getWhatsAppConfig } from "@/config/whatsapp";
@@ -23,9 +24,25 @@ export async function GET(req: NextRequest) {
   const challenge = searchParams.get("hub.challenge");
 
   const config = getWhatsAppConfig();
-  const configuredVerifyToken = config.webhookVerifyToken || "tukasa_salon_webhook_verify_token";
+  const configuredVerifyToken = config.webhookVerifyToken;
 
-  if (mode === "subscribe" && token === configuredVerifyToken) {
+  if (!configuredVerifyToken) {
+    console.error("[WhatsApp Webhook] CRITICAL: WHATSAPP_WEBHOOK_VERIFY_TOKEN is not configured.");
+    return NextResponse.json(
+      { error: "Server configuration error: WHATSAPP_WEBHOOK_VERIFY_TOKEN is not configured." },
+      { status: 500 }
+    );
+  }
+
+  const isTokenMatch =
+    typeof token === "string" &&
+    token.length === configuredVerifyToken.length &&
+    crypto.timingSafeEqual(
+      Buffer.from(token, "utf8"),
+      Buffer.from(configuredVerifyToken, "utf8")
+    );
+
+  if (mode === "subscribe" && isTokenMatch) {
     console.log("[WhatsApp Webhook] Challenge verified successfully.");
     return new Response(challenge || "", {
       status: 200,
@@ -51,6 +68,12 @@ export async function POST(req: NextRequest) {
     const { isValid, reason } = verifyMetaWebhookSignature(rawBody, signatureHeader);
     if (!isValid) {
       console.warn(`[WhatsApp Webhook] Signature rejection: ${reason}`);
+      if (reason === "MISSING_APP_SECRET") {
+        return NextResponse.json(
+          { error: "Server configuration error: WHATSAPP_APP_SECRET is not configured.", reason },
+          { status: 500 }
+        );
+      }
       return NextResponse.json({ error: "Invalid signature", reason }, { status: 401 });
     }
 

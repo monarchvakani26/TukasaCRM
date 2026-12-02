@@ -12,13 +12,10 @@ export function verifyMetaWebhookSignature(
   rawBody: string | Buffer,
   signatureHeader: string | null | undefined
 ): { isValid: boolean; reason?: string } {
-  const { appSecret, isSimulationMode } = getWhatsAppConfig();
+  const { appSecret } = getWhatsAppConfig();
 
-  // If no app secret is configured and in simulation mode, allow with flag
+  // Require WHATSAPP_APP_SECRET across all modes (including simulation mode)
   if (!appSecret) {
-    if (isSimulationMode) {
-      return { isValid: true, reason: "SIMULATION_MODE_NO_SECRET" };
-    }
     return { isValid: false, reason: "MISSING_APP_SECRET" };
   }
 
