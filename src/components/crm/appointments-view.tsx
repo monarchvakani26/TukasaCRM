@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useId } from "react";
+import { useRouter } from "next/navigation";
 import {
   Calendar,
   Clock,
@@ -70,6 +71,8 @@ interface CustomerOption {
 }
 
 export function AppointmentsView({ userRole }: { userRole?: string }) {
+  const router = useRouter();
+  const canManageBookings = userRole === "OWNER" || userRole === "RECEPTIONIST";
   const [appointments, setAppointments] = useState<AppointmentItem[]>([]);
   const [services, setServices] = useState<ServiceOption[]>([]);
   const [staffList, setStaffList] = useState<StaffOption[]>([]);
@@ -159,8 +162,10 @@ export function AppointmentsView({ userRole }: { userRole?: string }) {
   }, [filterDate, filterStatus]);
 
   useEffect(() => {
-    fetchOptions();
-  }, [fetchOptions]);
+    if (canManageBookings) {
+      fetchOptions();
+    }
+  }, [canManageBookings, fetchOptions]);
 
   useEffect(() => {
     fetchAppointments();
@@ -432,20 +437,22 @@ export function AppointmentsView({ userRole }: { userRole?: string }) {
             <span>Refresh</span>
           </Button>
 
-          <Button
-            size="touch"
-            variant="default"
-            onClick={() => {
-              setFormError(null);
-              resetCustomerSelection();
-              setModalDate(filterDate);
-              setShowAddModal(true);
-            }}
-            className="gap-2 shadow-sm"
-          >
-            <Plus className="h-5 w-5" />
-            <span>New Walk-In / Booking</span>
-          </Button>
+          {canManageBookings && (
+            <Button
+              size="touch"
+              variant="default"
+              onClick={() => {
+                setFormError(null);
+                resetCustomerSelection();
+                setModalDate(filterDate);
+                setShowAddModal(true);
+              }}
+              className="gap-2 shadow-sm"
+            >
+              <Plus className="h-5 w-5" />
+              <span>New Walk-In / Booking</span>
+            </Button>
+          )}
         </div>
       </div>
 
@@ -495,7 +502,10 @@ export function AppointmentsView({ userRole }: { userRole?: string }) {
                 No appointments found for this filter
               </h4>
               <p className="text-xs text-muted-foreground mt-1 max-w-sm mx-auto">
-                No bookings scheduled for {filterDate}. Click &quot;New Walk-In / Booking&quot; to schedule a client.
+                No bookings scheduled for {filterDate}.{" "}
+                {canManageBookings
+                  ? 'Click "New Walk-In / Booking" to schedule a client.'
+                  : "Scheduled appointments for your shift will appear here."}
               </p>
             </div>
           ) : (
@@ -594,7 +604,8 @@ export function AppointmentsView({ userRole }: { userRole?: string }) {
 
                       <td className="py-4 px-4 md:px-6 whitespace-nowrap text-right">
                         <div className="flex items-center justify-end gap-1.5">
-                          {(apt.status === "CONFIRMED" || apt.status === "PENDING") && (
+                          {canManageBookings &&
+                            (apt.status === "CONFIRMED" || apt.status === "PENDING") && (
                             <>
                               <Button
                                 size="sm"
@@ -649,12 +660,12 @@ export function AppointmentsView({ userRole }: { userRole?: string }) {
                             </Button>
                           )}
 
-                          {apt.status === "COMPLETED" && (
+                          {canManageBookings && apt.status === "COMPLETED" && (
                             <Button
                               size="sm"
                               variant="outline"
                               onClick={() =>
-                                window.location.assign(`/invoices?appointmentId=${apt.id}`)
+                                router.push(`/invoices?appointmentId=${apt.id}`)
                               }
                               className="h-8 px-2.5 text-xs text-primary hover:bg-primary/10 gap-1"
                               title="Invoice this appointment"
@@ -689,8 +700,8 @@ export function AppointmentsView({ userRole }: { userRole?: string }) {
         </CardContent>
       </Card>
 
-      {/* Modal: New Walk-In / Phone Booking */}
-      {showAddModal && (
+      {/* Modal: New Walk-In / Phone Booking (OWNER & RECEPTIONIST only) */}
+      {canManageBookings && showAddModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in-50">
           <div className="w-full max-w-lg rounded-2xl border border-border bg-card p-6 shadow-2xl space-y-4 max-h-[90dvh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-border/80 pb-3">

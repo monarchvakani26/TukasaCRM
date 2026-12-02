@@ -15,7 +15,7 @@ export async function GET(
   { params }: { params: { id: string } }
 ) {
   try {
-    await requireAuthUser(["OWNER", "RECEPTIONIST", "STAFF"]);
+    await requireAuthUser(["OWNER", "RECEPTIONIST"]);
     await connectToDatabase();
 
     const invoiceId = params?.id;
@@ -84,6 +84,12 @@ export async function GET(
     });
   } catch (error: any) {
     console.error("PDF generation error:", error);
+    if (error.message?.includes("FORBIDDEN")) {
+      return NextResponse.json(
+        { success: false, error: "Forbidden" },
+        { status: 403 }
+      );
+    }
     if (error.message?.includes("UNAUTHORIZED")) {
       return NextResponse.json(
         { success: false, error: "Unauthorized" },

@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -35,6 +36,15 @@ const iconMap: Record<string, React.ElementType> = {
 
 export function Sidebar({ userRole = "STAFF", isOpen = false, onClose }: SidebarProps) {
   const pathname = usePathname();
+
+  useEffect(() => {
+    if (!isOpen || !onClose) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [isOpen, onClose]);
 
   const filteredNav = siteConfig.navigation.filter((item) =>
     item.allowedRoles.includes(userRole)
@@ -99,13 +109,15 @@ export function Sidebar({ userRole = "STAFF", isOpen = false, onClose }: Sidebar
           <nav className="space-y-1.5" aria-label="Main Navigation">
             {filteredNav.map((item) => {
               const Icon = iconMap[item.icon] || LayoutDashboard;
-              const isActive = pathname === item.href;
+              const isActive =
+                pathname === item.href || pathname.startsWith(`${item.href}/`);
 
               return (
                 <Link
                   key={item.href}
                   href={item.href}
                   onClick={onClose}
+                  aria-current={isActive ? "page" : undefined}
                   className={cn(
                     "flex min-h-[48px] items-center gap-3.5 rounded-xl px-4 py-3 text-base font-medium transition-all select-none",
                     isActive

@@ -337,6 +337,9 @@ export async function POST(req: NextRequest) {
         409
       );
     }
+    if (error.message?.includes("FORBIDDEN")) {
+      return apiError("Forbidden", "FORBIDDEN", 403);
+    }
     if (error.message?.includes("UNAUTHORIZED")) {
       return apiError("Unauthorized", "UNAUTHORIZED", 401);
     }

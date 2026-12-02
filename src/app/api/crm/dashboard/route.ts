@@ -13,7 +13,8 @@ export const dynamic = "force-dynamic";
 export async function GET(req: NextRequest) {
   try {
     // Assert authenticated CRM user
-    await requireAuthUser(["OWNER", "RECEPTIONIST", "STAFF"]);
+    const authUser = await requireAuthUser(["OWNER", "RECEPTIONIST", "STAFF"]);
+    const canViewFinancials = authUser.role === "OWNER" || authUser.role === "RECEPTIONIST";
     await connectToDatabase();
 
     // Compute today's date in Indian Standard Time (IST) YYYY-MM-DD
@@ -44,10 +45,12 @@ export async function GET(req: NextRequest) {
         .populate({ path: "staffId", model: Staff, select: "name" })
         .sort({ startTime: 1 })
         .lean(),
-      Invoice.find({
-        createdAt: { $gte: dayStart, $lte: dayEnd },
-        paymentStatus: { $ne: "REFUNDED" },
-      }).lean(),
+      canViewFinancials
+        ? Invoice.find({
+            createdAt: { $gte: dayStart, $lte: dayEnd },
+            paymentStatus: { $ne: "REFUNDED" },
+          }).lean()
+        : Promise.resolve([]),
     ]);
 
     // 2. Compute Appointment KPIs
@@ -138,23 +141,30 @@ export async function GET(req: NextRequest) {
         estimatedRevenue,
         expectedClientsCount: uniqueCustomerIds.size,
         activeStaffCount: stylistsOnDutyCount || activeStaff.length,
-        // Daily Collection Summaries
-        collections: {
-          billed: Math.round(todayBilledTotal * 100) / 100,
-          collected: Math.round(todayCollectedTotal * 100) / 100,
-          pending: Math.round(todayPendingBalance * 100) / 100,
-          byMethod: {
-            cash: Math.round(cashCollection * 100) / 100,
-            upi: Math.round(upiCollection * 100) / 100,
-            card: Math.round(cardCollection * 100) / 100,
-          },
-          invoicesCount: todayInvoices.length,
-        },
+        // Daily Collection Summaries (OWNER & RECEPTIONIST only)
+        ...(canViewFinancials
+          ? {
+              collections: {
+                billed: Math.round(todayBilledTotal * 100) / 100,
+                collected: Math.round(todayCollectedTotal * 100) / 100,
+                pending: Math.round(todayPendingBalance * 100) / 100,
+                byMethod: {
+                  cash: Math.round(cashCollection * 100) / 100,
+                  upi: Math.round(upiCollection * 100) / 100,
+                  card: Math.round(cardCollection * 100) / 100,
+                },
+                invoicesCount: todayInvoices.length,
+              },
+            }
+          : {}),
       },
       appointments: formattedAppointments,
     });
   } catch (error: any) {
     console.error("Dashboard API error:", error);
+    if (error.message?.includes("FORBIDDEN")) {
+      return apiError("Access forbidden", "FORBIDDEN", 403);
+    }
     if (error.message?.includes("UNAUTHORIZED")) {
       return apiError("Authentication required", "UNAUTHORIZED", 401);
     }

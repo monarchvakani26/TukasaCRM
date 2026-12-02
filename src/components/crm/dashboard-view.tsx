@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import { useRouter } from "next/navigation";
 import {
   Calendar,
   IndianRupee,
@@ -62,6 +63,8 @@ interface DashboardViewProps {
 }
 
 export function DashboardView({ userRole, userName }: DashboardViewProps) {
+  const router = useRouter();
+  const canManageFrontDesk = userRole === "OWNER" || userRole === "RECEPTIONIST";
   const [metrics, setMetrics] = useState<DashboardMetrics>({
     totalAppointments: 0,
     completedAppointments: 0,
@@ -194,24 +197,38 @@ export function DashboardView({ userRole, userName }: DashboardViewProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <Button
-            size="touch"
-            variant="default"
-            className="gap-2 shadow-sm"
-            onClick={() => window.location.assign("/appointments")}
-          >
-            <PlusCircle className="h-5 w-5" />
-            <span>New Appointment</span>
-          </Button>
-          <Button
-            size="touch"
-            variant="outline"
-            className="gap-2"
-            onClick={() => window.location.assign("/invoices")}
-          >
-            <Receipt className="h-5 w-5" />
-            <span>Billing</span>
-          </Button>
+          {canManageFrontDesk ? (
+            <>
+              <Button
+                size="touch"
+                variant="default"
+                className="gap-2 shadow-sm"
+                onClick={() => router.push("/appointments")}
+              >
+                <PlusCircle className="h-5 w-5" />
+                <span>New Appointment</span>
+              </Button>
+              <Button
+                size="touch"
+                variant="outline"
+                className="gap-2"
+                onClick={() => router.push("/invoices")}
+              >
+                <Receipt className="h-5 w-5" />
+                <span>Billing</span>
+              </Button>
+            </>
+          ) : (
+            <Button
+              size="touch"
+              variant="default"
+              className="gap-2 shadow-sm"
+              onClick={() => router.push("/appointments")}
+            >
+              <Calendar className="h-5 w-5" />
+              <span>View Schedule</span>
+            </Button>
+          )}
         </div>
       </div>
 
@@ -243,24 +260,45 @@ export function DashboardView({ userRole, userName }: DashboardViewProps) {
           </CardContent>
         </Card>
 
-        <Card className="border-border/70 hover:border-primary/40 transition-colors">
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Projected Day Revenue
-            </CardTitle>
-            <div className="h-9 w-9 rounded-lg bg-emerald-500/10 flex items-center justify-center text-emerald-600">
-              <IndianRupee className="h-5 w-5" />
-            </div>
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl md:text-3xl font-bold text-foreground">
-              {formatCurrency(metrics.estimatedRevenue)}
-            </div>
-            <p className="mt-2 text-xs text-muted-foreground">
-              Completed and scheduled services
-            </p>
-          </CardContent>
-        </Card>
+        {canManageFrontDesk ? (
+          <Card className="border-border/70 hover:border-primary/40 transition-colors">
+            <CardHeader className="flex flex-row items-center justify-between pb-2">
+              <CardTitle className="text-sm font-medium text-muted-foreground">
+                Projected Day Revenue
+              </CardTitle>
+              <div className="h-9 w-9 rounded-lg bg-emerald-500/10 flex items-center justify-center text-emerald-600">
+                <IndianRupee className="h-5 w-5" />
+              </div>
+            </CardHeader>
+            <CardContent>
+              <div className="text-2xl md:text-3xl font-bold text-foreground">
+                {formatCurrency(metrics.estimatedRevenue)}
+              </div>
+              <p className="mt-2 text-xs text-muted-foreground">
+                Completed and scheduled services
+              </p>
+            </CardContent>
+          </Card>
+        ) : (
+          <Card className="border-border/70 hover:border-primary/40 transition-colors">
+            <CardHeader className="flex flex-row items-center justify-between pb-2">
+              <CardTitle className="text-sm font-medium text-muted-foreground">
+                Upcoming &amp; Pending
+              </CardTitle>
+              <div className="h-9 w-9 rounded-lg bg-sky-500/10 flex items-center justify-center text-sky-600">
+                <Clock className="h-5 w-5" />
+              </div>
+            </CardHeader>
+            <CardContent>
+              <div className="text-2xl md:text-3xl font-bold text-foreground">
+                {metrics.upcomingAppointments} Scheduled
+              </div>
+              <p className="mt-2 text-xs text-muted-foreground">
+                Appointments remaining today
+              </p>
+            </CardContent>
+          </Card>
+        )}
 
         <Card className="border-border/70 hover:border-primary/40 transition-colors">
           <CardHeader className="flex flex-row items-center justify-between pb-2">
@@ -301,8 +339,8 @@ export function DashboardView({ userRole, userName }: DashboardViewProps) {
         </Card>
       </div>
 
-      {/* Daily Collection Summaries Card (Requirement 14) */}
-      {metrics.collections && (
+      {/* Daily Collection Summaries Card (Requirement 14 - OWNER & RECEPTIONIST only) */}
+      {canManageFrontDesk && metrics.collections && (
         <Card className="border-border/80 bg-card shadow-sm">
           <CardHeader className="pb-3 border-b border-border/70 flex flex-row items-center justify-between">
             <div className="flex items-center gap-2">
@@ -314,7 +352,7 @@ export function DashboardView({ userRole, userName }: DashboardViewProps) {
             <Button
               size="sm"
               variant="outline"
-              onClick={() => window.location.assign("/invoices")}
+              onClick={() => router.push("/invoices")}
               className="text-xs h-8"
             >
               Open Invoices
@@ -407,15 +445,17 @@ export function DashboardView({ userRole, userName }: DashboardViewProps) {
               <p className="text-xs text-muted-foreground mt-1 max-w-sm mx-auto">
                 No bookings scheduled for {selectedDate}. Walk-in appointments or bookings made on the public website will show here automatically.
               </p>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => window.location.assign("/appointments")}
-                className="mt-4 gap-1.5"
-              >
-                <PlusCircle className="h-4 w-4" />
-                <span>Book Walk-In</span>
-              </Button>
+              {canManageFrontDesk && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => router.push("/appointments")}
+                  className="mt-4 gap-1.5"
+                >
+                  <PlusCircle className="h-4 w-4" />
+                  <span>Book Walk-In</span>
+                </Button>
+              )}
             </div>
           ) : (
             <div className="overflow-x-auto">
@@ -518,11 +558,11 @@ export function DashboardView({ userRole, userName }: DashboardViewProps) {
                             </Button>
                           )}
 
-                          {item.status === "COMPLETED" && (
+                          {canManageFrontDesk && item.status === "COMPLETED" && (
                             <Button
                               size="sm"
                               variant="outline"
-                              onClick={() => window.location.assign("/invoices")}
+                              onClick={() => router.push("/invoices")}
                               className="h-8 px-2.5 text-xs text-primary hover:bg-primary/10 gap-1"
                               title="Invoice this appointment"
                             >

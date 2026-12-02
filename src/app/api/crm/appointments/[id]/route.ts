@@ -54,6 +54,9 @@ export async function GET(
     return apiSuccess({ appointment });
   } catch (error: any) {
     console.error("Error fetching appointment:", error);
+    if (error.message?.includes("FORBIDDEN")) {
+      return apiError("Forbidden", "FORBIDDEN", 403);
+    }
     if (error.message?.includes("UNAUTHORIZED")) {
       return apiError("Unauthorized", "UNAUTHORIZED", 401);
     }
@@ -222,6 +225,9 @@ export async function PATCH(
         "SLOT_CONFLICT",
         409
       );
+    }
+    if (error.message?.includes("FORBIDDEN")) {
+      return apiError("Forbidden", "FORBIDDEN", 403);
     }
     if (error.message?.includes("UNAUTHORIZED")) {
       return apiError("Unauthorized", "UNAUTHORIZED", 401);

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import { AccessDeniedView } from "@/components/crm/access-denied";
 import {
   UserCheck,
   UserPlus,
@@ -69,8 +70,20 @@ export function StaffView({ userRole }: { userRole?: string }) {
   }, []);
 
   useEffect(() => {
-    fetchStaff();
-  }, [fetchStaff]);
+    if (isOwner) {
+      fetchStaff();
+    }
+  }, [isOwner, fetchStaff]);
+
+  if (!isOwner) {
+    return (
+      <AccessDeniedView
+        resourceName="Staff Administration"
+        requiredRoles={["OWNER"]}
+        currentRole={userRole}
+      />
+    );
+  }
 
   const handleToggleActive = async (id: string, currentStatus: boolean) => {
     if (!isOwner) return;

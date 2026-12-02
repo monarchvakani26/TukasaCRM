@@ -52,7 +52,10 @@ export async function GET() {
     });
   } catch (error: any) {
     console.error("Services fetch error:", error);
-    if (error.message?.includes("UNAUTHORIZED") || error.message?.includes("FORBIDDEN")) {
+    if (error.message?.includes("FORBIDDEN")) {
+      return apiError("Forbidden", "FORBIDDEN", 403);
+    }
+    if (error.message?.includes("UNAUTHORIZED")) {
       return apiError("Unauthorized", "UNAUTHORIZED", 401);
     }
     return apiError("Failed to fetch services", "SERVER_ERROR", 500);

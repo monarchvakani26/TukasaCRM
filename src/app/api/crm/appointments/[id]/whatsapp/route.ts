@@ -124,6 +124,9 @@ export async function POST(
     }
   } catch (error: any) {
     console.error("Error sending appointment WhatsApp:", error);
+    if (error.message?.includes("FORBIDDEN")) {
+      return apiError("Forbidden", "FORBIDDEN", 403);
+    }
     if (error.message?.includes("UNAUTHORIZED")) {
       return apiError("Unauthorized", "UNAUTHORIZED", 401);
     }

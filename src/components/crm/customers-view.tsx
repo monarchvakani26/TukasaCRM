@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useCallback, useId, useRef } from "react";
+import Link from "next/link";
 import {
   Users,
   Search,
@@ -1107,12 +1108,12 @@ export function CustomersView({ userRole }: { userRole?: string }) {
                                   Due: {formatCurrency(inv.balanceAmount)}
                                 </span>
                               ) : null}
-                              <a
+                              <Link
                                 href={`/invoices?search=${encodeURIComponent(inv.invoiceNumber)}`}
                                 className="text-[10px] text-primary hover:underline font-medium inline-block"
                               >
                                 View in Billing &rarr;
-                              </a>
+                              </Link>
                             </div>
                           </div>
                         ))

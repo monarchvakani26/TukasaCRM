@@ -14,7 +14,7 @@ export async function GET(
   { params }: { params: { id: string } }
 ) {
   try {
-    await requireAuthUser(["OWNER", "RECEPTIONIST", "STAFF"]);
+    await requireAuthUser(["OWNER", "RECEPTIONIST"]);
     await connectToDatabase();
 
     const invoiceId = params?.id;
@@ -77,6 +77,9 @@ export async function GET(
     });
   } catch (error: any) {
     console.error("Get invoice error:", error);
+    if (error.message?.includes("FORBIDDEN")) {
+      return apiError("Unauthorized to view invoice details", "FORBIDDEN", 403);
+    }
     if (error.message?.includes("UNAUTHORIZED")) {
       return apiError("Authentication required", "UNAUTHORIZED", 401);
     }
@@ -89,11 +92,15 @@ export async function PATCH(
   { params }: { params: { id: string } }
 ) {
   try {
-    await requireAuthUser(["OWNER", "RECEPTIONIST"]);
+    const authUser = await requireAuthUser(["OWNER", "RECEPTIONIST"]);
     await connectToDatabase();
 
     const invoiceId = params?.id;
     const body = await req.json().catch(() => null);
+
+    if (body?.paymentStatus === "REFUNDED" && authUser.role !== "OWNER") {
+      return apiError("Only Salon Owners can process invoice refunds", "FORBIDDEN", 403);
+    }
 
     const invoice = await Invoice.findById(invoiceId);
     if (!invoice) {
@@ -134,6 +141,9 @@ export async function PATCH(
     });
   } catch (error: any) {
     console.error("Update invoice error:", error);
+    if (error.message?.includes("FORBIDDEN")) {
+      return apiError("Forbidden", "FORBIDDEN", 403);
+    }
     if (error.message?.includes("UNAUTHORIZED")) {
       return apiError("Unauthorized", "UNAUTHORIZED", 401);
     }
