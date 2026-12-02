@@ -36,6 +36,23 @@ export interface IConsentEvidence {
   recordedAt: Date;
 }
 
+export interface IConsentAuditEntry {
+  previousStatus: WhatsAppConsentStatus;
+  newStatus: WhatsAppConsentStatus;
+  source: WhatsAppConsentSource;
+  evidenceType?: ConsentEvidenceType;
+  referenceId?: string;
+  notes?: string;
+  verifiedVerbalDetails?: {
+    verifiedBy: string;
+    verifiedAt: Date;
+    context: string;
+  };
+  performedBy: string; // User ID or system actor e.g. "WHATSAPP_INBOUND"
+  performedByName?: string;
+  timestamp: Date;
+}
+
 export interface ICustomer {
   _id: string;
   name: string;
@@ -50,6 +67,7 @@ export interface ICustomer {
   whatsappConsentUpdatedAt?: Date;
   whatsappConsentSource?: WhatsAppConsentSource;
   consentEvidence?: IConsentEvidence;
+  consentAuditLog?: IConsentAuditEntry[];
   totalVisits: number;
   totalSpend: number;
   lastVisitAt?: Date;

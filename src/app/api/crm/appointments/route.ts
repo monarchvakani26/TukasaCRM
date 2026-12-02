@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import mongoose from "mongoose";
 import { connectToDatabase } from "@/lib/db/mongodb";
 import { Appointment, generateSlotLockTokens } from "@/lib/db/models/Appointment";
 import { Customer } from "@/lib/db/models/Customer";
@@ -145,28 +146,58 @@ export async function POST(req: NextRequest) {
     } = parsed.data;
 
     // 1. Resolve Customer
-    let resolvedCustomerId = customerId;
+    let resolvedCustomerId = customerId?.trim() || undefined;
 
-    if (!resolvedCustomerId) {
-      if (!customerName || !customerPhone) {
+    if (resolvedCustomerId) {
+      if (!mongoose.Types.ObjectId.isValid(resolvedCustomerId)) {
+        return apiError("Invalid customer ID format", "INVALID_CUSTOMER_ID", 400);
+      }
+      const existingCustomer = await Customer.findById(resolvedCustomerId).select("_id");
+      if (!existingCustomer) {
+        return apiError("Selected customer was not found", "CUSTOMER_NOT_FOUND", 404);
+      }
+    } else {
+      if (!customerName || customerName.trim().length < 2 || !customerPhone) {
         return apiError(
-          "Customer selection or name + phone is required",
+          "Please select an existing customer or provide a valid name and 10-digit phone number",
           "BAD_REQUEST",
           400
         );
       }
 
       const normalizedPhone = normalizePhone(customerPhone);
+      if (normalizedPhone.length !== 10) {
+        return apiError(
+          "Please enter a valid 10-digit Indian mobile number",
+          "INVALID_PHONE",
+          400
+        );
+      }
+
       let customer = await Customer.findOne({ phone: normalizedPhone });
 
       if (!customer) {
-        customer = await Customer.create({
-          name: customerName.trim(),
-          phone: normalizedPhone,
-          tags: [source === "WALK_IN" ? "Walk-In Client" : "Phone Client"],
-          totalVisits: 0,
-          totalSpend: 0,
-        });
+        try {
+          customer = await Customer.create({
+            name: customerName.trim(),
+            phone: normalizedPhone,
+            tags: [source === "WALK_IN" ? "Walk-In Client" : "Phone Client"],
+            whatsappConsent: "PENDING",
+            whatsappConsentSource: "CRM_MANUAL",
+            totalVisits: 0,
+            totalSpend: 0,
+          });
+        } catch (createErr: any) {
+          if (createErr?.code === 11000) {
+            customer = await Customer.findOne({ phone: normalizedPhone });
+          } else {
+            throw createErr;
+          }
+        }
+      }
+
+      if (!customer) {
+        return apiError("Failed to resolve customer record", "SERVER_ERROR", 500);
       }
       resolvedCustomerId = customer._id.toString();
     }
@@ -175,6 +206,13 @@ export async function POST(req: NextRequest) {
     const service = await Service.findById(serviceId);
     if (!service) {
       return apiError("Service not found", "NOT_FOUND", 404);
+    }
+    if (!service.isActive) {
+      return apiError(
+        "Selected service is inactive and cannot be booked",
+        "SERVICE_INACTIVE",
+        400
+      );
     }
 
     const startMin = timeToMinutes(startTime);

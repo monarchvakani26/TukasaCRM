@@ -16,12 +16,15 @@ import {
   MessageSquare,
   Bell,
   Send,
+  Search,
+  UserPlus,
+  UserCheck,
 } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { formatCurrency } from "@/lib/utils";
+import { formatCurrency, normalizePhone } from "@/lib/utils";
 
 interface AppointmentItem {
   id: string;
@@ -49,11 +52,21 @@ interface ServiceOption {
   name: string;
   price: number;
   durationMinutes: number;
+  isActive?: boolean;
 }
 
 interface StaffOption {
   id: string;
   name: string;
+}
+
+interface CustomerOption {
+  id: string;
+  name: string;
+  phone: string;
+  status: string;
+  totalVisits: number;
+  whatsappConsent: string;
 }
 
 export function AppointmentsView({ userRole }: { userRole?: string }) {
@@ -87,6 +100,16 @@ export function AppointmentsView({ userRole }: { userRole?: string }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
+  // Customer Autocomplete State
+  const [selectedCustomer, setSelectedCustomer] = useState<CustomerOption | null>(null);
+  const [customerSearchQuery, setCustomerSearchQuery] = useState("");
+  const [customerResults, setCustomerResults] = useState<CustomerOption[]>([]);
+  const [isSearchingCustomers, setIsSearchingCustomers] = useState(false);
+  const [showCustomerDropdown, setShowCustomerDropdown] = useState(false);
+  const [activeResultIndex, setActiveResultIndex] = useState(-1);
+  const [isCreatingNewCustomer, setIsCreatingNewCustomer] = useState(false);
+  const [duplicatePhoneMatch, setDuplicatePhoneMatch] = useState<CustomerOption | null>(null);
+
   const fetchOptions = useCallback(async () => {
     try {
       const [srvRes, stfRes] = await Promise.all([
@@ -97,9 +120,14 @@ export function AppointmentsView({ userRole }: { userRole?: string }) {
       const stfJson = await stfRes.json();
 
       if (srvJson.success && srvJson.data) {
-        setServices(srvJson.data.services);
-        if (srvJson.data.services.length > 0) {
-          setModalServiceId(srvJson.data.services[0].id);
+        const activeServices = (srvJson.data.services as ServiceOption[]).filter(
+          (s) => s.isActive !== false
+        );
+        setServices(activeServices);
+        if (activeServices.length > 0) {
+          setModalServiceId((prev) =>
+            activeServices.some((s) => s.id === prev) ? prev : activeServices[0].id
+          );
         }
       }
       if (stfJson.success && stfJson.data) {
@@ -137,6 +165,101 @@ export function AppointmentsView({ userRole }: { userRole?: string }) {
   useEffect(() => {
     fetchAppointments();
   }, [fetchAppointments]);
+
+  // Debounced Customer Autocomplete lookup by name or phone
+  useEffect(() => {
+    if (!showAddModal || selectedCustomer || isCreatingNewCustomer) return;
+
+    const query = customerSearchQuery.trim();
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        setIsSearchingCustomers(true);
+        const params = new URLSearchParams({
+          page: "1",
+          limit: "8",
+          search: query,
+        });
+        const res = await fetch(`/api/crm/customers?${params.toString()}`, {
+          signal: controller.signal,
+        });
+        const json = await res.json();
+        if (json.success && json.data?.customers) {
+          setCustomerResults(json.data.customers);
+          setActiveResultIndex(-1);
+        }
+      } catch (err: any) {
+        if (err?.name !== "AbortError") {
+          console.error("Customer search failed:", err);
+        }
+      } finally {
+        setIsSearchingCustomers(false);
+      }
+    }, 220);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [showAddModal, selectedCustomer, isCreatingNewCustomer, customerSearchQuery]);
+
+  // Duplicate phone detection when registering a new walk-in client
+  useEffect(() => {
+    if (!showAddModal || !isCreatingNewCustomer) {
+      setDuplicatePhoneMatch(null);
+      return;
+    }
+
+    const digits = normalizePhone(modalCustomerPhone);
+    if (digits.length !== 10) {
+      setDuplicatePhoneMatch(null);
+      return;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(
+          `/api/crm/customers?page=1&limit=5&search=${encodeURIComponent(digits)}`,
+          { signal: controller.signal }
+        );
+        const json = await res.json();
+        if (json.success && Array.isArray(json.data?.customers)) {
+          const exact = json.data.customers.find((c: CustomerOption) => c.phone === digits);
+          setDuplicatePhoneMatch(exact || null);
+        }
+      } catch (err: any) {
+        if (err?.name !== "AbortError") {
+          console.error("Duplicate phone check failed:", err);
+        }
+      }
+    }, 200);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [showAddModal, isCreatingNewCustomer, modalCustomerPhone]);
+
+  const resetCustomerSelection = () => {
+    setSelectedCustomer(null);
+    setCustomerSearchQuery("");
+    setIsCreatingNewCustomer(false);
+    setModalCustomerName("");
+    setModalCustomerPhone("");
+    setDuplicatePhoneMatch(null);
+    setShowCustomerDropdown(false);
+    setActiveResultIndex(-1);
+  };
+
+  const handleSelectCustomerOption = (customer: CustomerOption) => {
+    setSelectedCustomer(customer);
+    setIsCreatingNewCustomer(false);
+    setDuplicatePhoneMatch(null);
+    setShowCustomerDropdown(false);
+    setCustomerSearchQuery("");
+    setFormError(null);
+  };
 
   const handleUpdateStatus = async (id: string, status: string) => {
     try {
@@ -191,26 +314,54 @@ export function AppointmentsView({ userRole }: { userRole?: string }) {
       setFormError("Please select a salon service.");
       return;
     }
-    if (!modalCustomerName.trim() || !modalCustomerPhone.trim()) {
-      setFormError("Customer name and mobile phone are required.");
+
+    if (!selectedCustomer && !isCreatingNewCustomer) {
+      setFormError(
+        "Please search and select an existing customer, or choose 'Register New Client'."
+      );
       return;
+    }
+
+    if (isCreatingNewCustomer) {
+      if (!modalCustomerName.trim() || modalCustomerName.trim().length < 2) {
+        setFormError("New client full name (at least 2 characters) is required.");
+        return;
+      }
+      const digits = normalizePhone(modalCustomerPhone);
+      if (digits.length !== 10) {
+        setFormError("Please enter a valid 10-digit Indian mobile number.");
+        return;
+      }
+      if (duplicatePhoneMatch) {
+        setFormError(
+          `Mobile +91 ${digits} already belongs to "${duplicatePhoneMatch.name}". Click "Use Existing Client" above to avoid creating a duplicate.`
+        );
+        return;
+      }
     }
 
     try {
       setIsSubmitting(true);
+      const payload: Record<string, any> = {
+        serviceId: modalServiceId,
+        date: modalDate,
+        startTime: modalTime,
+        staffId: modalStaffId || undefined,
+        source: modalSource,
+        notes: modalNotes.trim() || undefined,
+      };
+
+      if (selectedCustomer) {
+        payload.customerId = selectedCustomer.id;
+      } else {
+        payload.customerName = modalCustomerName.trim();
+        payload.customerPhone = normalizePhone(modalCustomerPhone);
+      }
+
       const res = await fetch("/api/crm/appointments", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          serviceId: modalServiceId,
-          date: modalDate,
-          startTime: modalTime,
-          customerName: modalCustomerName.trim(),
-          customerPhone: modalCustomerPhone.trim(),
-          staffId: modalStaffId || undefined,
-          source: modalSource,
-          notes: modalNotes.trim() || undefined,
-        }),
+        body: JSON.stringify(payload),
       });
 
       const json = await res.json();
@@ -220,8 +371,7 @@ export function AppointmentsView({ userRole }: { userRole?: string }) {
         return;
       }
 
-      setModalCustomerName("");
-      setModalCustomerPhone("");
+      resetCustomerSelection();
       setModalNotes("");
       setShowAddModal(false);
       fetchAppointments();
@@ -254,6 +404,8 @@ export function AppointmentsView({ userRole }: { userRole?: string }) {
   const serviceSelectId = useId();
   const stylistSelectId = useId();
   const bookingTypeSelectId = useId();
+  const customerComboboxId = useId();
+  const customerListboxId = useId();
 
   return (
     <div className="space-y-6">
@@ -285,6 +437,7 @@ export function AppointmentsView({ userRole }: { userRole?: string }) {
             variant="default"
             onClick={() => {
               setFormError(null);
+              resetCustomerSelection();
               setModalDate(filterDate);
               setShowAddModal(true);
             }}
@@ -623,28 +776,258 @@ export function AppointmentsView({ userRole }: { userRole?: string }) {
                 </select>
               </div>
 
-              <div className="pt-2 border-t border-border/80">
-                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">
-                  Customer Details
-                </p>
-                <div className="space-y-3">
-                  <Input
-                    label="Customer Full Name"
-                    required
-                    placeholder="e.g. Pooja Sharma"
-                    value={modalCustomerName}
-                    onChange={(e) => setModalCustomerName(e.target.value)}
-                  />
-
-                  <Input
-                    label="10-Digit Mobile Phone"
-                    type="tel"
-                    required
-                    placeholder="9816012345"
-                    value={modalCustomerPhone}
-                    onChange={(e) => setModalCustomerPhone(e.target.value)}
-                  />
+              <div className="pt-2 border-t border-border/80 space-y-3">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Customer Selection *
+                  </p>
+                  {(selectedCustomer || isCreatingNewCustomer) && (
+                    <button
+                      type="button"
+                      onClick={resetCustomerSelection}
+                      className="text-xs font-medium text-primary hover:underline"
+                    >
+                      Change / Search Again
+                    </button>
+                  )}
                 </div>
+
+                {selectedCustomer ? (
+                  <div className="rounded-xl border border-emerald-300 bg-emerald-50/70 p-3.5 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="h-9 w-9 rounded-lg bg-emerald-700 text-white flex items-center justify-center font-bold shrink-0">
+                        <UserCheck className="h-4 w-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-sm text-foreground truncate">
+                            {selectedCustomer.name}
+                          </span>
+                          <Badge variant="outline" className="text-[10px]">
+                            {selectedCustomer.status}
+                          </Badge>
+                        </div>
+                        <p className="text-xs text-muted-foreground font-mono">
+                          +91 {selectedCustomer.phone} • {selectedCustomer.totalVisits} visits
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                ) : isCreatingNewCustomer ? (
+                  <div className="space-y-3 rounded-xl border border-border/80 bg-muted/20 p-3.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-foreground flex items-center gap-1.5">
+                        <UserPlus className="h-3.5 w-3.5 text-primary" />
+                        <span>New Walk-In / Client Profile</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsCreatingNewCustomer(false);
+                          setDuplicatePhoneMatch(null);
+                          setShowCustomerDropdown(true);
+                        }}
+                        className="text-[11px] font-medium text-muted-foreground hover:text-foreground"
+                      >
+                        Back to Search
+                      </button>
+                    </div>
+
+                    <Input
+                      label="Customer Full Name *"
+                      required
+                      autoComplete="name"
+                      placeholder="e.g. Pooja Sharma"
+                      value={modalCustomerName}
+                      onChange={(e) => setModalCustomerName(e.target.value)}
+                    />
+
+                    <Input
+                      label="10-Digit Mobile Phone *"
+                      type="tel"
+                      inputMode="numeric"
+                      required
+                      autoComplete="tel-national"
+                      placeholder="9816012345"
+                      value={modalCustomerPhone}
+                      onChange={(e) => setModalCustomerPhone(e.target.value)}
+                    />
+
+                    {duplicatePhoneMatch && (
+                      <div
+                        role="alert"
+                        className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 space-y-2"
+                      >
+                        <div className="flex items-start gap-2">
+                          <AlertCircle className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+                          <div>
+                            <p className="font-semibold">
+                              Existing customer found with +91 {duplicatePhoneMatch.phone}
+                            </p>
+                            <p className="text-[11px] text-amber-900">
+                              {duplicatePhoneMatch.name} ({duplicatePhoneMatch.totalVisits} visits)
+                            </p>
+                          </div>
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="default"
+                          onClick={() => handleSelectCustomerOption(duplicatePhoneMatch)}
+                          className="h-8 text-xs w-full"
+                        >
+                          Use Existing Client ({duplicatePhoneMatch.name})
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="relative">
+                    <label
+                      htmlFor={customerComboboxId}
+                      className="block text-sm font-medium mb-1.5"
+                    >
+                      Search Existing Client (Name or 10-Digit Phone) *
+                    </label>
+                    <div className="relative">
+                      <Search className="absolute left-3.5 top-3.5 h-4 w-4 text-muted-foreground pointer-events-none" />
+                      <input
+                        id={customerComboboxId}
+                        type="text"
+                        role="combobox"
+                        aria-expanded={showCustomerDropdown}
+                        aria-controls={customerListboxId}
+                        aria-autocomplete="list"
+                        aria-activedescendant={
+                          activeResultIndex >= 0 && customerResults[activeResultIndex]
+                            ? `${customerListboxId}-opt-${customerResults[activeResultIndex].id}`
+                            : undefined
+                        }
+                        autoComplete="off"
+                        autoCorrect="off"
+                        autoCapitalize="none"
+                        spellCheck={false}
+                        placeholder="Type client name or mobile number..."
+                        value={customerSearchQuery}
+                        onFocus={() => setShowCustomerDropdown(true)}
+                        onChange={(e) => {
+                          setCustomerSearchQuery(e.target.value);
+                          setShowCustomerDropdown(true);
+                        }}
+                        onKeyDown={(e) => {
+                          if ((e.nativeEvent as KeyboardEvent).isComposing) return;
+                          if (e.key === "ArrowDown") {
+                            e.preventDefault();
+                            setShowCustomerDropdown(true);
+                            setActiveResultIndex((prev) =>
+                              customerResults.length > 0
+                                ? Math.min(prev + 1, customerResults.length - 1)
+                                : -1
+                            );
+                          } else if (e.key === "ArrowUp") {
+                            e.preventDefault();
+                            setActiveResultIndex((prev) => Math.max(prev - 1, 0));
+                          } else if (
+                            e.key === "Enter" &&
+                            showCustomerDropdown &&
+                            activeResultIndex >= 0 &&
+                            customerResults[activeResultIndex]
+                          ) {
+                            e.preventDefault();
+                            handleSelectCustomerOption(customerResults[activeResultIndex]);
+                          } else if (e.key === "Escape") {
+                            setShowCustomerDropdown(false);
+                          }
+                        }}
+                        className="w-full min-h-[44px] rounded-lg border border-input bg-card pl-10 pr-4 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+                      />
+                    </div>
+
+                    {showCustomerDropdown && (
+                      <div className="mt-1.5 w-full rounded-xl border border-border bg-card shadow-lg overflow-hidden z-20">
+                        <ul
+                          id={customerListboxId}
+                          role="listbox"
+                          aria-label="Matching salon customers"
+                          className="max-h-52 overflow-y-auto divide-y divide-border/60"
+                        >
+                          {isSearchingCustomers ? (
+                            <li className="px-3.5 py-3 text-xs text-muted-foreground">
+                              Searching customers...
+                            </li>
+                          ) : customerResults.length === 0 ? (
+                            <li className="px-3.5 py-3 text-xs text-muted-foreground">
+                              No existing customers match{" "}
+                              {customerSearchQuery.trim()
+                                ? `"${customerSearchQuery.trim()}"`
+                                : "your search"}
+                              .
+                            </li>
+                          ) : (
+                            customerResults.map((cust, idx) => (
+                              <li
+                                key={cust.id}
+                                id={`${customerListboxId}-opt-${cust.id}`}
+                                role="option"
+                                aria-selected={idx === activeResultIndex}
+                                className={`px-3.5 py-2.5 cursor-pointer flex items-center justify-between gap-2 text-xs transition-colors ${
+                                  idx === activeResultIndex
+                                    ? "bg-primary/10 text-foreground"
+                                    : "hover:bg-muted/60"
+                                }`}
+                                onMouseDown={(ev) => {
+                                  ev.preventDefault();
+                                  handleSelectCustomerOption(cust);
+                                }}
+                              >
+                                <div className="min-w-0">
+                                  <p className="font-semibold text-foreground truncate">
+                                    {cust.name}
+                                  </p>
+                                  <p className="font-mono text-[11px] text-muted-foreground">
+                                    +91 {cust.phone}
+                                  </p>
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <span className="text-[11px] text-muted-foreground">
+                                    {cust.totalVisits} visits
+                                  </span>
+                                  <Badge variant="outline" className="text-[10px]">
+                                    {cust.status}
+                                  </Badge>
+                                </div>
+                              </li>
+                            ))
+                          )}
+                        </ul>
+
+                        <div className="border-t border-border bg-muted/30 p-2">
+                          <button
+                            type="button"
+                            onMouseDown={(ev) => {
+                              ev.preventDefault();
+                              setShowCustomerDropdown(false);
+                              setIsCreatingNewCustomer(true);
+                              const trimmed = customerSearchQuery.trim();
+                              const digits = normalizePhone(trimmed);
+                              if (digits.length >= 6 && /^\d+$/.test(trimmed.replace(/[\s+-]/g, ""))) {
+                                setModalCustomerPhone(digits);
+                                setModalCustomerName("");
+                              } else {
+                                setModalCustomerName(trimmed);
+                                setModalCustomerPhone("");
+                              }
+                            }}
+                            className="w-full min-h-[40px] rounded-lg px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary/10 flex items-center justify-center gap-1.5 transition-colors"
+                          >
+                            <UserPlus className="h-3.5 w-3.5" />
+                            <span>+ Register New Client</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div>

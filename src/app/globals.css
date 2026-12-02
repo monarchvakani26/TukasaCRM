@@ -54,6 +54,16 @@
   button, a, input, select, textarea {
     touch-action: manipulation;
   }
+
+  /* Native modal dialog scroll containment */
+  dialog:modal {
+    overscroll-behavior: contain;
+  }
+
+  dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
 }
 
 /* Custom scrollbar */

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useId } from "react";
+import { useState, useEffect, useCallback, useId, useRef } from "react";
 import {
   Users,
   Search,
@@ -20,6 +20,8 @@ import {
   ChevronRight,
   UserCheck,
   ShieldAlert,
+  ShieldCheck,
+  History,
   UploadCloud,
 } from "lucide-react";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
@@ -74,8 +76,42 @@ interface InvoiceHistoryItem {
   createdAt: string;
 }
 
+interface ConsentAuditEntryItem {
+  previousStatus: "CONSENTED" | "OPTED_OUT" | "PENDING";
+  newStatus: "CONSENTED" | "OPTED_OUT" | "PENDING";
+  source: string;
+  evidenceType?: string;
+  referenceId?: string;
+  notes?: string;
+  verifiedVerbalDetails?: {
+    verifiedBy: string;
+    verifiedAt?: string;
+    context: string;
+  };
+  performedBy: string;
+  performedByName?: string;
+  timestamp: string | null;
+}
+
+interface ConsentEvidenceItem {
+  evidenceType: string;
+  referenceId: string;
+  notes?: string;
+  recordedBy?: string;
+  verifiedVerbalDetails?: {
+    verifiedBy: string;
+    verifiedAt?: string;
+    context: string;
+  };
+  recordedAt?: string;
+}
+
 interface CustomerProfileDetail extends CustomerListItem {
   updatedAt?: string;
+  whatsappConsentUpdatedAt?: string | null;
+  whatsappConsentSource?: string;
+  consentEvidence?: ConsentEvidenceItem | null;
+  consentAuditLog?: ConsentAuditEntryItem[];
 }
 
 interface PaginationData {
@@ -103,12 +139,27 @@ export function CustomersView({ userRole }: { userRole?: string }) {
   const [appointmentHistory, setAppointmentHistory] = useState<AppointmentHistoryItem[]>([]);
   const [invoiceHistory, setInvoiceHistory] = useState<InvoiceHistoryItem[]>([]);
   const [isProfileLoading, setIsProfileLoading] = useState(false);
-  const [profileTab, setProfileTab] = useState<"APPOINTMENTS" | "INVOICES" | "NOTES">("APPOINTMENTS");
+  const [profileTab, setProfileTab] = useState<"APPOINTMENTS" | "INVOICES" | "NOTES" | "CONSENT">("APPOINTMENTS");
 
   // Inline notes save
   const [editableNotes, setEditableNotes] = useState("");
   const [isSavingNotes, setIsSavingNotes] = useState(false);
   const [notesSaveMsg, setNotesSaveMsg] = useState<string | null>(null);
+
+  // OWNER-only Consent Management Modal state
+  const [showConsentModal, setShowConsentModal] = useState(false);
+  const [consentTargetStatus, setConsentTargetStatus] = useState<"CONSENTED" | "OPTED_OUT" | "PENDING">("CONSENTED");
+  const [consentEvidenceType, setConsentEvidenceType] = useState<
+    "WRITTEN_FORM" | "DIGITAL_CHECKBOX" | "INBOUND_KEYWORD" | "VERIFIED_VERBAL"
+  >("WRITTEN_FORM");
+  const [consentReferenceId, setConsentReferenceId] = useState("");
+  const [consentNotes, setConsentNotes] = useState("");
+  const [consentVerifiedBy, setConsentVerifiedBy] = useState("");
+  const [consentVerbalContext, setConsentVerbalContext] = useState("");
+  const [consentConfirmOptOutOverride, setConsentConfirmOptOutOverride] = useState(false);
+  const [isUpdatingConsent, setIsUpdatingConsent] = useState(false);
+  const [consentFormError, setConsentFormError] = useState<string | null>(null);
+  const [consentSuccessMsg, setConsentSuccessMsg] = useState<string | null>(null);
 
   // Add / Edit Modal state
   const [showAddModal, setShowAddModal] = useState(false);
@@ -166,6 +217,132 @@ export function CustomersView({ userRole }: { userRole?: string }) {
     return () => clearTimeout(timer);
   }, [search, statusFilter, fetchCustomers]);
 
+  const consentDialogRef = useRef<HTMLDialogElement | null>(null);
+  const consentStatusFieldId = useId();
+  const consentEvidenceTypeId = useId();
+  const consentRefFieldId = useId();
+  const consentVerifiedById = useId();
+  const consentVerbalCtxId = useId();
+  const consentNotesFieldId = useId();
+  const consentDialogTitleId = useId();
+
+  useEffect(() => {
+    const dialog = consentDialogRef.current;
+    if (!dialog) return;
+    if (showConsentModal) {
+      if (!dialog.open) {
+        dialog.showModal();
+      }
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [showConsentModal]);
+
+  const openConsentModal = () => {
+    if (!profileData || !isOwner) return;
+    setConsentFormError(null);
+    setConsentSuccessMsg(null);
+    setConsentConfirmOptOutOverride(false);
+    // Default target: if currently CONSENTED allow switching to OPTED_OUT; otherwise CONSENTED
+    setConsentTargetStatus(profileData.whatsappConsent === "CONSENTED" ? "OPTED_OUT" : "CONSENTED");
+    setConsentEvidenceType("WRITTEN_FORM");
+    setConsentReferenceId("");
+    setConsentNotes("");
+    setConsentVerifiedBy("");
+    setConsentVerbalContext("");
+    setShowConsentModal(true);
+  };
+
+  const handleConsentSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!profileData || !isOwner) return;
+    setConsentFormError(null);
+
+    if (profileData.whatsappConsent === "OPTED_OUT" && consentTargetStatus === "PENDING") {
+      setConsentFormError(
+        "OPTED_OUT customers cannot be reset to PENDING. Explicit re-opt-in evidence is required."
+      );
+      return;
+    }
+
+    if (consentTargetStatus === "CONSENTED") {
+      if (!consentReferenceId.trim()) {
+        setConsentFormError(
+          "Reference ID (form number, receipt reference, or message ID) is required."
+        );
+        return;
+      }
+      if (consentEvidenceType === "VERIFIED_VERBAL") {
+        if (!consentVerifiedBy.trim() || !consentVerbalContext.trim()) {
+          setConsentFormError(
+            "Verified By attribution and operational context are required for VERIFIED_VERBAL consent."
+          );
+          return;
+        }
+      }
+      if (profileData.whatsappConsent === "OPTED_OUT" && !consentConfirmOptOutOverride) {
+        setConsentFormError(
+          "Please confirm that this opted-out customer provided fresh, explicit opt-in evidence."
+        );
+        return;
+      }
+    }
+
+    try {
+      setIsUpdatingConsent(true);
+      const payload: Record<string, any> = {
+        status: consentTargetStatus,
+        notes: consentNotes.trim() || undefined,
+      };
+
+      if (consentTargetStatus === "CONSENTED") {
+        payload.evidenceType = consentEvidenceType;
+        payload.referenceId = consentReferenceId.trim();
+        if (consentEvidenceType === "VERIFIED_VERBAL") {
+          payload.verifiedVerbalDetails = {
+            verifiedBy: consentVerifiedBy.trim(),
+            context: consentVerbalContext.trim(),
+          };
+        }
+      }
+
+      const res = await fetch(`/api/crm/customers/${profileData.id}/consent`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = await res.json();
+
+      if (!res.ok || !json.success) {
+        setConsentFormError(json?.error?.message || "Failed to update WhatsApp consent");
+        return;
+      }
+
+      const updated = json.data;
+      setProfileData({
+        ...profileData,
+        whatsappConsent: updated.whatsappConsent,
+        whatsappConsentUpdatedAt: updated.whatsappConsentUpdatedAt,
+        whatsappConsentSource: updated.whatsappConsentSource,
+        consentEvidence: updated.consentEvidence || null,
+        consentAuditLog: (updated.consentAuditLog || []).map((entry: any) => ({
+          ...entry,
+          timestamp: entry.timestamp ? new Date(entry.timestamp).toISOString() : null,
+        })),
+      });
+      setConsentSuccessMsg(
+        updated.message || `WhatsApp consent updated to ${updated.whatsappConsent}.`
+      );
+      setShowConsentModal(false);
+      setProfileTab("CONSENT");
+      fetchCustomers(pagination.page);
+    } catch (err: any) {
+      setConsentFormError(err?.message || "Network error updating consent status");
+    } finally {
+      setIsUpdatingConsent(false);
+    }
+  };
+
   // Fetch full customer profile & histories
   const openCustomerProfile = async (id: string) => {
     try {
@@ -173,6 +350,7 @@ export function CustomersView({ userRole }: { userRole?: string }) {
       setIsProfileLoading(true);
       setProfileTab("APPOINTMENTS");
       setNotesSaveMsg(null);
+      setConsentSuccessMsg(null);
 
       const res = await fetch(`/api/crm/customers/${id}`);
       const json = await res.json();
@@ -264,7 +442,6 @@ export function CustomersView({ userRole }: { userRole?: string }) {
           address: formAddress.trim() || undefined,
           notes: formNotes.trim() || undefined,
           status: formStatus,
-          whatsappConsent: formWhatsappConsent,
         }),
       });
 
@@ -302,7 +479,6 @@ export function CustomersView({ userRole }: { userRole?: string }) {
           address: formAddress.trim() || undefined,
           notes: formNotes.trim() || undefined,
           status: formStatus,
-          whatsappConsent: formWhatsappConsent,
         }),
       });
 
@@ -727,12 +903,80 @@ export function CustomersView({ userRole }: { userRole?: string }) {
                     </div>
                   </div>
 
-                  {/* Tabs: Appointments / Invoices / Notes */}
-                  <div className="flex items-center gap-1 border-b border-border/80 pb-2">
+                  {/* WhatsApp Marketing Consent & Compliance Summary */}
+                  {profileData && (
+                    <div className="rounded-xl border border-border/80 bg-muted/20 p-4 space-y-2.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <ShieldCheck className="h-4 w-4 text-primary shrink-0" />
+                          <span className="font-semibold text-foreground">
+                            WhatsApp Marketing Consent
+                          </span>
+                          {getWhatsappConsentBadge(profileData.whatsappConsent)}
+                        </div>
+                        {isOwner && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={openConsentModal}
+                            className="h-8 px-3 text-xs gap-1.5"
+                          >
+                            <ShieldCheck className="h-3.5 w-3.5" />
+                            <span>Manage Consent</span>
+                          </Button>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
+                        <span>
+                          Source:{" "}
+                          <span className="font-medium text-foreground">
+                            {profileData.whatsappConsentSource || "CRM_MANUAL"}
+                          </span>
+                        </span>
+                        {profileData.whatsappConsentUpdatedAt && (
+                          <span>
+                            Updated:{" "}
+                            <span className="font-medium text-foreground">
+                              {formatDate(profileData.whatsappConsentUpdatedAt)}
+                            </span>
+                          </span>
+                        )}
+                        {profileData.consentEvidence?.referenceId && (
+                          <span>
+                            Evidence Ref:{" "}
+                            <span className="font-mono font-medium text-foreground">
+                              {profileData.consentEvidence.evidenceType} ({profileData.consentEvidence.referenceId})
+                            </span>
+                          </span>
+                        )}
+                      </div>
+
+                      {!isOwner && (
+                        <p className="text-[11px] text-muted-foreground">
+                          Only the Salon Owner can grant or modify WhatsApp marketing consent.
+                        </p>
+                      )}
+
+                      {consentSuccessMsg && (
+                        <div
+                          role="status"
+                          aria-live="polite"
+                          className="rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2 text-[11px] font-medium text-emerald-800"
+                        >
+                          {consentSuccessMsg}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Tabs: Appointments / Invoices / Notes / Consent */}
+                  <div className="flex flex-wrap items-center gap-1 border-b border-border/80 pb-2">
                     <button
                       type="button"
                       onClick={() => setProfileTab("APPOINTMENTS")}
-                      className={`px-4 py-2 text-xs font-semibold rounded-lg transition-colors ${
+                      className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors ${
                         profileTab === "APPOINTMENTS"
                           ? "bg-primary text-primary-foreground"
                           : "text-muted-foreground hover:bg-muted"
@@ -743,7 +987,7 @@ export function CustomersView({ userRole }: { userRole?: string }) {
                     <button
                       type="button"
                       onClick={() => setProfileTab("INVOICES")}
-                      className={`px-4 py-2 text-xs font-semibold rounded-lg transition-colors ${
+                      className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors ${
                         profileTab === "INVOICES"
                           ? "bg-primary text-primary-foreground"
                           : "text-muted-foreground hover:bg-muted"
@@ -754,13 +998,25 @@ export function CustomersView({ userRole }: { userRole?: string }) {
                     <button
                       type="button"
                       onClick={() => setProfileTab("NOTES")}
-                      className={`px-4 py-2 text-xs font-semibold rounded-lg transition-colors ${
+                      className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors ${
                         profileTab === "NOTES"
                           ? "bg-primary text-primary-foreground"
                           : "text-muted-foreground hover:bg-muted"
                       }`}
                     >
                       Client Notes
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setProfileTab("CONSENT")}
+                      className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors inline-flex items-center gap-1.5 ${
+                        profileTab === "CONSENT"
+                          ? "bg-primary text-primary-foreground"
+                          : "text-muted-foreground hover:bg-muted"
+                      }`}
+                    >
+                      <History className="h-3.5 w-3.5" />
+                      <span>Consent &amp; Audit ({profileData?.consentAuditLog?.length || 0})</span>
                     </button>
                   </div>
 
@@ -893,6 +1149,152 @@ export function CustomersView({ userRole }: { userRole?: string }) {
                       </Button>
                     </div>
                   )}
+
+                  {/* Tab 4: Consent Evidence & Audit Trail */}
+                  {profileTab === "CONSENT" && (
+                    <div className="space-y-4">
+                      {profileData?.consentEvidence && (
+                        <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3.5 text-xs space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <span className="font-semibold text-emerald-900">
+                              Active Consent Evidence
+                            </span>
+                            <Badge variant="success" className="text-[10px]">
+                              {profileData.consentEvidence.evidenceType}
+                            </Badge>
+                          </div>
+                          <p className="text-muted-foreground">
+                            Reference ID:{" "}
+                            <span className="font-mono font-semibold text-foreground">
+                              {profileData.consentEvidence.referenceId}
+                            </span>
+                          </p>
+                          {profileData.consentEvidence.verifiedVerbalDetails && (
+                            <p className="text-muted-foreground">
+                              Verified By:{" "}
+                              <span className="text-foreground font-medium">
+                                {profileData.consentEvidence.verifiedVerbalDetails.verifiedBy}
+                              </span>{" "}
+                              — {profileData.consentEvidence.verifiedVerbalDetails.context}
+                            </p>
+                          )}
+                          {profileData.consentEvidence.notes && (
+                            <p className="text-muted-foreground">
+                              Notes: {profileData.consentEvidence.notes}
+                            </p>
+                          )}
+                          {profileData.consentEvidence.recordedAt && (
+                            <p className="text-[11px] text-muted-foreground">
+                              Recorded At: {new Date(profileData.consentEvidence.recordedAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between">
+                          <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                            Consent Change Audit Trail
+                          </h4>
+                          {isOwner && profileData && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={openConsentModal}
+                              className="h-7 px-2.5 text-[11px]"
+                            >
+                              Update Consent
+                            </Button>
+                          )}
+                        </div>
+
+                        {!profileData?.consentAuditLog ||
+                        profileData.consentAuditLog.length === 0 ? (
+                          <div className="rounded-xl border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
+                            No consent transitions have been recorded in the audit trail yet.
+                          </div>
+                        ) : (
+                          [...profileData.consentAuditLog]
+                            .reverse()
+                            .map((entry, idx) => (
+                              <div
+                                key={`${entry.timestamp || idx}-${idx}`}
+                                className="rounded-xl border border-border/70 p-3 text-xs space-y-1.5 bg-card"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <div className="flex items-center gap-1.5 font-semibold">
+                                    <Badge variant="outline" className="text-[10px]">
+                                      {entry.previousStatus}
+                                    </Badge>
+                                    <span className="text-muted-foreground">&rarr;</span>
+                                    <Badge
+                                      variant={
+                                        entry.newStatus === "CONSENTED"
+                                          ? "success"
+                                          : entry.newStatus === "OPTED_OUT"
+                                          ? "danger"
+                                          : "warning"
+                                      }
+                                      className="text-[10px]"
+                                    >
+                                      {entry.newStatus}
+                                    </Badge>
+                                  </div>
+                                  <span className="text-[11px] text-muted-foreground">
+                                    {entry.timestamp
+                                      ? new Date(entry.timestamp).toLocaleString("en-IN", {
+                                          timeZone: "Asia/Kolkata",
+                                        })
+                                      : "Recorded"}
+                                  </span>
+                                </div>
+
+                                <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                                  <span>
+                                    Actor:{" "}
+                                    <span className="font-medium text-foreground">
+                                      {entry.performedByName || entry.performedBy}
+                                    </span>
+                                  </span>
+                                  <span>
+                                    Source:{" "}
+                                    <span className="font-medium text-foreground">
+                                      {entry.source}
+                                    </span>
+                                  </span>
+                                  {entry.evidenceType && (
+                                    <span>
+                                      Evidence:{" "}
+                                      <span className="font-mono text-foreground">
+                                        {entry.evidenceType}
+                                        {entry.referenceId ? ` (${entry.referenceId})` : ""}
+                                      </span>
+                                    </span>
+                                  )}
+                                </div>
+
+                                {entry.verifiedVerbalDetails && (
+                                  <p className="text-[11px] text-muted-foreground">
+                                    Verbal verified by{" "}
+                                    <span className="font-medium text-foreground">
+                                      {entry.verifiedVerbalDetails.verifiedBy}
+                                    </span>
+                                    : {entry.verifiedVerbalDetails.context}
+                                  </p>
+                                )}
+
+                                {entry.notes && (
+                                  <p className="text-[11px] text-muted-foreground">
+                                    Note: {entry.notes}
+                                  </p>
+                                )}
+                              </div>
+                            ))
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </>
               )}
             </div>
@@ -1000,18 +1402,20 @@ export function CustomersView({ userRole }: { userRole?: string }) {
 
               <div>
                 <label htmlFor={addConsentSelectId} className="block text-sm font-medium mb-1.5">
-                  WhatsApp Marketing Consent
+                  Initial WhatsApp Consent Status
                 </label>
                 <select
                   id={addConsentSelectId}
-                  value={formWhatsappConsent}
+                  value={formWhatsappConsent === "OPTED_OUT" ? "OPTED_OUT" : "PENDING"}
                   onChange={(e) => setFormWhatsappConsent(e.target.value as any)}
                   className="w-full h-11 rounded-lg border border-input bg-card px-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
                 >
-                  <option value="CONSENTED">Consented (Agreed to WhatsApp Reminders & Offers)</option>
-                  <option value="PENDING">Pending (Not yet asked)</option>
-                  <option value="OPTED_OUT">Opted Out</option>
+                  <option value="PENDING">Pending (Requires Owner Verification &amp; Evidence)</option>
+                  <option value="OPTED_OUT">Opted Out (Client Declined Marketing)</option>
                 </select>
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  To mark a client as CONSENTED, create the profile and have the Salon Owner record documented evidence on the customer profile.
+                </p>
               </div>
 
               <Input
@@ -1135,20 +1539,16 @@ export function CustomersView({ userRole }: { userRole?: string }) {
                 </div>
               </div>
 
-              <div>
-                <label htmlFor={editConsentSelectId} className="block text-sm font-medium mb-1.5">
-                  WhatsApp Marketing Consent
-                </label>
-                <select
-                  id={editConsentSelectId}
-                  value={formWhatsappConsent}
-                  onChange={(e) => setFormWhatsappConsent(e.target.value as any)}
-                  className="w-full h-11 rounded-lg border border-input bg-card px-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
-                >
-                  <option value="CONSENTED">Consented</option>
-                  <option value="PENDING">Pending</option>
-                  <option value="OPTED_OUT">Opted Out</option>
-                </select>
+              <div className="rounded-xl border border-border/80 bg-muted/30 p-3 text-xs space-y-1">
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-foreground">
+                    WhatsApp Marketing Consent
+                  </span>
+                  {getWhatsappConsentBadge(formWhatsappConsent)}
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Consent changes require Salon Owner authorization and documented evidence via the Customer Profile Consent Management panel.
+                </p>
               </div>
 
               <Input
@@ -1204,6 +1604,258 @@ export function CustomersView({ userRole }: { userRole?: string }) {
             <SegmentsView isModal onClose={() => setShowSegmentsModal(false)} />
           </div>
         </div>
+      )}
+
+      {/* OWNER-Only WhatsApp Consent Management Modal */}
+      {isOwner && (
+        <dialog
+          ref={consentDialogRef}
+          aria-labelledby={consentDialogTitleId}
+          onClose={(e) => {
+            (e.currentTarget as HTMLDialogElement).returnValue = "";
+            setShowConsentModal(false);
+          }}
+          className="w-full max-w-lg rounded-2xl border border-border bg-card p-6 shadow-2xl backdrop:bg-black/50 backdrop:backdrop-blur-sm max-h-[90dvh] overflow-y-auto text-foreground"
+        >
+          <div className="space-y-4">
+            <div className="flex items-center justify-between border-b border-border/80 pb-3">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="h-5 w-5 text-primary" />
+                <h2 id={consentDialogTitleId} className="text-lg font-bold">
+                  Manage WhatsApp Consent
+                </h2>
+              </div>
+              <button
+                type="button"
+                aria-label="Close consent dialog"
+                onClick={() => setShowConsentModal(false)}
+                className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {profileData && (
+              <div className="rounded-xl border border-border/80 bg-muted/30 p-3 text-xs flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="font-semibold text-foreground">{profileData.name}</p>
+                  <p className="font-mono text-muted-foreground">+91 {profileData.phone}</p>
+                </div>
+                {getWhatsappConsentBadge(profileData.whatsappConsent)}
+              </div>
+            )}
+
+            {profileData?.whatsappConsent === "OPTED_OUT" && (
+              <div className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-900 space-y-1">
+                <p className="font-semibold flex items-center gap-1.5">
+                  <ShieldAlert className="h-4 w-4 shrink-0 text-rose-600" />
+                  <span>OPTED_OUT Protection Active</span>
+                </p>
+                <p className="leading-relaxed">
+                  This client has opted out of WhatsApp marketing. Resetting to PENDING is blocked, and re-subscribing requires fresh, verifiable opt-in evidence with timestamped Owner attribution.
+                </p>
+              </div>
+            )}
+
+            {consentFormError && (
+              <div
+                role="alert"
+                aria-live="assertive"
+                className="flex items-center gap-2 rounded-lg bg-destructive/10 p-3 text-xs text-destructive border border-destructive/20"
+              >
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                <span>{consentFormError}</span>
+              </div>
+            )}
+
+            <form
+              onSubmit={handleConsentSubmit}
+              aria-labelledby={consentDialogTitleId}
+              className="space-y-4"
+            >
+              <div>
+                <label
+                  htmlFor={consentStatusFieldId}
+                  className="block text-sm font-medium mb-1.5"
+                >
+                  Target Consent Status <span aria-hidden="true">*</span>
+                </label>
+                <select
+                  id={consentStatusFieldId}
+                  name="status"
+                  required
+                  value={consentTargetStatus}
+                  onChange={(e) => {
+                    setConsentTargetStatus(e.target.value as any);
+                    setConsentFormError(null);
+                  }}
+                  className="w-full min-h-[48px] rounded-lg border border-input bg-card px-3 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+                >
+                  <option value="CONSENTED">CONSENTED — Grant with Documented Evidence</option>
+                  <option value="OPTED_OUT">OPTED_OUT — Mark Opted Out</option>
+                  <option
+                    value="PENDING"
+                    disabled={profileData?.whatsappConsent === "OPTED_OUT"}
+                  >
+                    PENDING — Clear Verification (Blocked if Opted Out)
+                  </option>
+                </select>
+              </div>
+
+              {consentTargetStatus === "CONSENTED" && (
+                <fieldset className="space-y-3 rounded-xl border border-border/80 p-3.5 bg-muted/10">
+                  <legend className="px-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Mandatory Verification Evidence
+                  </legend>
+
+                  <div>
+                    <label
+                      htmlFor={consentEvidenceTypeId}
+                      className="block text-sm font-medium mb-1.5"
+                    >
+                      Evidence Source / Method <span aria-hidden="true">*</span>
+                    </label>
+                    <select
+                      id={consentEvidenceTypeId}
+                      name="evidenceType"
+                      required
+                      value={consentEvidenceType}
+                      onChange={(e) => setConsentEvidenceType(e.target.value as any)}
+                      className="w-full min-h-[48px] rounded-lg border border-input bg-card px-3 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+                    >
+                      <option value="WRITTEN_FORM">Written / Signed Consultation Form</option>
+                      <option value="DIGITAL_CHECKBOX">Digital Booking Checkbox</option>
+                      <option value="INBOUND_KEYWORD">Inbound WhatsApp Opt-In Message</option>
+                      <option value="VERIFIED_VERBAL">Verified Verbal Consent</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor={consentRefFieldId}
+                      className="block text-sm font-medium mb-1.5"
+                    >
+                      Evidence Reference ID <span aria-hidden="true">*</span>
+                    </label>
+                    <input
+                      id={consentRefFieldId}
+                      name="referenceId"
+                      type="text"
+                      required
+                      maxLength={100}
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder="e.g. FORM-SOL-2026-042 or INBOUND-MSG-109"
+                      value={consentReferenceId}
+                      onChange={(e) => {
+                        setConsentReferenceId(e.target.value);
+                        setConsentFormError(null);
+                      }}
+                      className="w-full min-h-[48px] rounded-lg border border-input bg-card px-3.5 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+                    />
+                  </div>
+
+                  {consentEvidenceType === "VERIFIED_VERBAL" && (
+                    <div className="space-y-3 pt-1">
+                      <div>
+                        <label
+                          htmlFor={consentVerifiedById}
+                          className="block text-sm font-medium mb-1.5"
+                        >
+                          Verified By (Staff / Owner Name) <span aria-hidden="true">*</span>
+                        </label>
+                        <input
+                          id={consentVerifiedById}
+                          name="verifiedBy"
+                          type="text"
+                          required
+                          placeholder="e.g. Ananya (Salon Owner)"
+                          value={consentVerifiedBy}
+                          onChange={(e) => setConsentVerifiedBy(e.target.value)}
+                          className="w-full min-h-[48px] rounded-lg border border-input bg-card px-3.5 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor={consentVerbalCtxId}
+                          className="block text-sm font-medium mb-1.5"
+                        >
+                          Operational Context <span aria-hidden="true">*</span>
+                        </label>
+                        <input
+                          id={consentVerbalCtxId}
+                          name="verbalContext"
+                          type="text"
+                          required
+                          maxLength={300}
+                          placeholder="e.g. Client affirmed WhatsApp offers consent at Solan billing desk"
+                          value={consentVerbalContext}
+                          onChange={(e) => setConsentVerbalContext(e.target.value)}
+                          className="w-full min-h-[48px] rounded-lg border border-input bg-card px-3.5 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {profileData?.whatsappConsent === "OPTED_OUT" && (
+                    <div className="flex items-start gap-2.5 pt-1">
+                      <input
+                        id="confirm-optout-override"
+                        type="checkbox"
+                        checked={consentConfirmOptOutOverride}
+                        onChange={(e) => setConsentConfirmOptOutOverride(e.target.checked)}
+                        className="mt-1 h-4 w-4 accent-primary"
+                      />
+                      <label
+                        htmlFor="confirm-optout-override"
+                        className="text-xs text-foreground leading-snug"
+                      >
+                        I confirm this previously opted-out client gave fresh explicit re-opt-in consent backed by the reference ID above.
+                      </label>
+                    </div>
+                  )}
+                </fieldset>
+              )}
+
+              <div>
+                <label
+                  htmlFor={consentNotesFieldId}
+                  className="block text-sm font-medium mb-1.5"
+                >
+                  Audit Notes (Optional)
+                </label>
+                <textarea
+                  id={consentNotesFieldId}
+                  name="notes"
+                  rows={2}
+                  maxLength={500}
+                  value={consentNotes}
+                  onChange={(e) => setConsentNotes(e.target.value)}
+                  placeholder="Optional operational details for audit history..."
+                  className="w-full rounded-lg border border-input bg-card p-3 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+                />
+              </div>
+
+              <p className="text-[11px] text-muted-foreground">
+                Server timestamp and your authenticated Owner account ID will be permanently recorded in the audit trail.
+              </p>
+
+              <div className="flex items-center justify-end gap-3 pt-3 border-t border-border/80">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setShowConsentModal(false)}
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" variant="default" isLoading={isUpdatingConsent}>
+                  Save Consent Change
+                </Button>
+              </div>
+            </form>
+          </div>
+        </dialog>
       )}
     </div>
   );

@@ -313,9 +313,23 @@ export async function POST(req: NextRequest) {
               upperBody === "OPT OUT"
             ) {
               if (customer) {
+                const prevStatus = customer.whatsappConsent || "PENDING";
+                const now = new Date();
                 customer.whatsappConsent = "OPTED_OUT";
-                customer.whatsappConsentUpdatedAt = new Date();
+                customer.whatsappConsentUpdatedAt = now;
                 customer.whatsappConsentSource = "WHATSAPP_INBOUND";
+                customer.consentAuditLog = customer.consentAuditLog || [];
+                customer.consentAuditLog.push({
+                  previousStatus: prevStatus,
+                  newStatus: "OPTED_OUT",
+                  source: "WHATSAPP_INBOUND",
+                  evidenceType: "INBOUND_KEYWORD",
+                  referenceId: msg.id || `inbound-stop-${now.getTime()}`,
+                  notes: `Inbound keyword: "${bodyText}"`,
+                  performedBy: "WHATSAPP_INBOUND",
+                  performedByName: "WhatsApp Inbound Webhook",
+                  timestamp: now,
+                });
                 await customer.save();
                 console.log(
                   `[WhatsApp Consent] Customer ${customer.phone} successfully OPTED_OUT via inbound keyword.`
@@ -327,9 +341,31 @@ export async function POST(req: NextRequest) {
               upperBody === "SUBSCRIBE"
             ) {
               if (customer) {
+                const prevStatus = customer.whatsappConsent || "PENDING";
+                const now = new Date();
+                const msgRef = msg.id || `inbound-start-${now.getTime()}`;
                 customer.whatsappConsent = "CONSENTED";
-                customer.whatsappConsentUpdatedAt = new Date();
+                customer.whatsappConsentUpdatedAt = now;
                 customer.whatsappConsentSource = "WHATSAPP_INBOUND";
+                customer.consentEvidence = {
+                  evidenceType: "INBOUND_KEYWORD",
+                  referenceId: msgRef,
+                  notes: `Customer replied "${bodyText}" via WhatsApp`,
+                  recordedBy: "WHATSAPP_INBOUND",
+                  recordedAt: now,
+                };
+                customer.consentAuditLog = customer.consentAuditLog || [];
+                customer.consentAuditLog.push({
+                  previousStatus: prevStatus,
+                  newStatus: "CONSENTED",
+                  source: "WHATSAPP_INBOUND",
+                  evidenceType: "INBOUND_KEYWORD",
+                  referenceId: msgRef,
+                  notes: `Inbound keyword: "${bodyText}"`,
+                  performedBy: "WHATSAPP_INBOUND",
+                  performedByName: "WhatsApp Inbound Webhook",
+                  timestamp: now,
+                });
                 await customer.save();
                 console.log(
                   `[WhatsApp Consent] Customer ${customer.phone} successfully CONSENTED via inbound keyword.`

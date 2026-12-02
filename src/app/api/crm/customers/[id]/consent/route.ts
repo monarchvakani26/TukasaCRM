@@ -28,6 +28,8 @@ export async function POST(
   try {
     // Strictly OWNER only — receptionists or staff cannot grant marketing consent
     const authUser = await requireAuthUser(["OWNER"]);
+    const actorId = (authUser as any).id || (authUser as any).userId || "OWNER";
+    const actorName = (authUser as any).name || (authUser as any).email || "Salon Owner";
     await connectToDatabase();
 
     const customerId = params.id;
@@ -50,6 +52,17 @@ export async function POST(
     }
 
     const { status, evidenceType, referenceId, notes, verifiedVerbalDetails } = parsed.data;
+    const previousStatus = customer.whatsappConsent || "PENDING";
+    const now = new Date();
+
+    // Protect OPTED_OUT customers from being silently reset back to PENDING
+    if (previousStatus === "OPTED_OUT" && status === "PENDING") {
+      return apiError(
+        "Cannot reset an OPTED_OUT customer back to PENDING. Explicit opt-in evidence is required to re-subscribe.",
+        "OPTED_OUT_PROTECTION",
+        400
+      );
+    }
 
     // 1. If transitioning to CONSENTED: Evidence and ReferenceId are strictly mandatory
     if (status === "CONSENTED") {
@@ -79,40 +92,78 @@ export async function POST(
         }
       }
 
+      const formattedVerbal =
+        evidenceType === "VERIFIED_VERBAL" && verifiedVerbalDetails
+          ? {
+              verifiedBy: verifiedVerbalDetails.verifiedBy.trim(),
+              verifiedAt: verifiedVerbalDetails.verifiedAt || now,
+              context: verifiedVerbalDetails.context.trim(),
+            }
+          : undefined;
+
       customer.whatsappConsent = "CONSENTED";
       customer.whatsappConsentSource = "CRM_MANUAL";
-      customer.whatsappConsentUpdatedAt = new Date();
+      customer.whatsappConsentUpdatedAt = now;
       customer.consentEvidence = {
         evidenceType,
         referenceId: referenceId.trim(),
         notes: notes ? notes.trim() : undefined,
-        recordedBy: authUser.userId,
-        verifiedVerbalDetails:
-          evidenceType === "VERIFIED_VERBAL" && verifiedVerbalDetails
-            ? {
-                verifiedBy: verifiedVerbalDetails.verifiedBy.trim(),
-                verifiedAt: verifiedVerbalDetails.verifiedAt || new Date(),
-                context: verifiedVerbalDetails.context.trim(),
-              }
-            : undefined,
-        recordedAt: new Date(),
+        recordedBy: actorId,
+        verifiedVerbalDetails: formattedVerbal,
+        recordedAt: now,
       };
+
+      customer.consentAuditLog = customer.consentAuditLog || [];
+      customer.consentAuditLog.push({
+        previousStatus,
+        newStatus: "CONSENTED",
+        source: "CRM_MANUAL",
+        evidenceType,
+        referenceId: referenceId.trim(),
+        notes: notes ? notes.trim() : undefined,
+        verifiedVerbalDetails: formattedVerbal,
+        performedBy: actorId,
+        performedByName: actorName,
+        timestamp: now,
+      });
     } else if (status === "OPTED_OUT") {
-      // Opting out: Record timestamp and source, clear marketing cooldown
+      // Opting out: Record timestamp and source, preserve audit log
       customer.whatsappConsent = "OPTED_OUT";
       customer.whatsappConsentSource = "CRM_MANUAL";
-      customer.whatsappConsentUpdatedAt = new Date();
+      customer.whatsappConsentUpdatedAt = now;
       if (notes) {
         customer.notes = customer.notes
-          ? `${customer.notes}\n[Consent Opt-Out by Owner on ${new Date().toISOString()}]: ${notes}`
-          : `[Consent Opt-Out by Owner on ${new Date().toISOString()}]: ${notes}`;
+          ? `${customer.notes}\n[Consent Opt-Out by Owner on ${now.toISOString()}]: ${notes}`
+          : `[Consent Opt-Out by Owner on ${now.toISOString()}]: ${notes}`;
       }
+
+      customer.consentAuditLog = customer.consentAuditLog || [];
+      customer.consentAuditLog.push({
+        previousStatus,
+        newStatus: "OPTED_OUT",
+        source: "CRM_MANUAL",
+        notes: notes ? notes.trim() : undefined,
+        performedBy: actorId,
+        performedByName: actorName,
+        timestamp: now,
+      });
     } else if (status === "PENDING") {
-      // Resetting to PENDING
+      // Resetting to PENDING (only permitted if not OPTED_OUT)
       customer.whatsappConsent = "PENDING";
       customer.whatsappConsentSource = "CRM_MANUAL";
-      customer.whatsappConsentUpdatedAt = new Date();
+      customer.whatsappConsentUpdatedAt = now;
       customer.consentEvidence = undefined;
+
+      customer.consentAuditLog = customer.consentAuditLog || [];
+      customer.consentAuditLog.push({
+        previousStatus,
+        newStatus: "PENDING",
+        source: "CRM_MANUAL",
+        notes: notes ? notes.trim() : "Reset to PENDING by Owner",
+        performedBy: actorId,
+        performedByName: actorName,
+        timestamp: now,
+      });
     }
 
     await customer.save();
@@ -125,6 +176,7 @@ export async function POST(
       whatsappConsentUpdatedAt: customer.whatsappConsentUpdatedAt,
       whatsappConsentSource: customer.whatsappConsentSource,
       consentEvidence: customer.consentEvidence,
+      consentAuditLog: customer.consentAuditLog,
       message: `WhatsApp consent status successfully updated to ${customer.whatsappConsent}`,
     });
   } catch (error: any) {

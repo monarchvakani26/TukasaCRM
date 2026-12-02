@@ -146,6 +146,17 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // 2. Enforce WhatsApp consent compliance on customer creation
+    if (whatsappConsent === "CONSENTED") {
+      return apiError(
+        "New customer profiles cannot be marked CONSENTED without documented evidence. Create as PENDING and use Owner Consent Management on the profile.",
+        "CONSENT_REQUIRES_EVIDENCE",
+        400
+      );
+    }
+
+    const initialConsent = whatsappConsent === "OPTED_OUT" ? "OPTED_OUT" : "PENDING";
+
     const customer = await Customer.create({
       name: name.trim(),
       phone: normalizedPhone,
@@ -155,7 +166,9 @@ export async function POST(req: NextRequest) {
       notes: notes?.trim() || undefined,
       tags: tags && tags.length > 0 ? tags : ["Salon Client"],
       status: status || "ACTIVE",
-      whatsappConsent: whatsappConsent || "PENDING",
+      whatsappConsent: initialConsent,
+      whatsappConsentSource: "CRM_MANUAL",
+      whatsappConsentUpdatedAt: new Date(),
       totalVisits: 0,
       totalSpend: 0,
     });

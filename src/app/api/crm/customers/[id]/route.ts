@@ -102,6 +102,23 @@ export async function GET(
         tags: customer.tags || [],
         status: customer.status || "ACTIVE",
         whatsappConsent: customer.whatsappConsent || "PENDING",
+        whatsappConsentUpdatedAt: customer.whatsappConsentUpdatedAt
+          ? customer.whatsappConsentUpdatedAt.toISOString()
+          : null,
+        whatsappConsentSource: customer.whatsappConsentSource || "CRM_MANUAL",
+        consentEvidence: customer.consentEvidence || null,
+        consentAuditLog: (customer.consentAuditLog || []).map((entry: any) => ({
+          previousStatus: entry.previousStatus,
+          newStatus: entry.newStatus,
+          source: entry.source,
+          evidenceType: entry.evidenceType,
+          referenceId: entry.referenceId,
+          notes: entry.notes,
+          verifiedVerbalDetails: entry.verifiedVerbalDetails,
+          performedBy: entry.performedBy,
+          performedByName: entry.performedByName,
+          timestamp: entry.timestamp ? new Date(entry.timestamp).toISOString() : null,
+        })),
         totalVisits: customer.totalVisits || 0,
         totalSpend: customer.totalSpend || 0,
         lastVisitAt: customer.lastVisitAt ? customer.lastVisitAt.toISOString() : null,
@@ -172,6 +189,17 @@ export async function PATCH(
       }
     }
 
+    if (
+      data.whatsappConsent !== undefined &&
+      data.whatsappConsent !== customer.whatsappConsent
+    ) {
+      return apiError(
+        "WhatsApp consent status can only be changed by the Salon Owner via Consent Management with documented evidence.",
+        "CONSENT_ENDPOINT_REQUIRED",
+        403
+      );
+    }
+
     if (data.name !== undefined) customer.name = data.name.trim();
     if (data.email !== undefined) customer.email = data.email.trim() || undefined;
     if (data.gender !== undefined) customer.gender = data.gender;
@@ -179,7 +207,6 @@ export async function PATCH(
     if (data.notes !== undefined) customer.notes = data.notes.trim() || undefined;
     if (data.tags !== undefined) customer.tags = data.tags;
     if (data.status !== undefined) customer.status = data.status;
-    if (data.whatsappConsent !== undefined) customer.whatsappConsent = data.whatsappConsent;
 
     await customer.save();
 

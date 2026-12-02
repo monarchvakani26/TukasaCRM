@@ -5,6 +5,7 @@ import {
   WhatsAppConsentSource,
   ConsentEvidenceType,
   IConsentEvidence,
+  IConsentAuditEntry,
 } from "@/types/models";
 
 export interface ICustomerDocument extends Document {
@@ -20,6 +21,7 @@ export interface ICustomerDocument extends Document {
   whatsappConsentUpdatedAt?: Date;
   whatsappConsentSource?: WhatsAppConsentSource;
   consentEvidence?: IConsentEvidence;
+  consentAuditLog?: IConsentAuditEntry[];
   totalVisits: number;
   totalSpend: number;
   lastVisitAt?: Date;
@@ -61,6 +63,41 @@ const ConsentEvidenceSchema = new Schema<IConsentEvidence>(
       context: { type: String, maxlength: 300 },
     },
     recordedAt: { type: Date, default: Date.now },
+  },
+  { _id: false }
+);
+
+const ConsentAuditEntrySchema = new Schema<IConsentAuditEntry>(
+  {
+    previousStatus: {
+      type: String,
+      enum: ["CONSENTED", "OPTED_OUT", "PENDING"],
+      required: true,
+    },
+    newStatus: {
+      type: String,
+      enum: ["CONSENTED", "OPTED_OUT", "PENDING"],
+      required: true,
+    },
+    source: {
+      type: String,
+      enum: ["CRM_MANUAL", "WEB_BOOKING", "WHATSAPP_INBOUND", "IMPORT"],
+      required: true,
+    },
+    evidenceType: {
+      type: String,
+      enum: ["WRITTEN_FORM", "DIGITAL_CHECKBOX", "INBOUND_KEYWORD", "VERIFIED_VERBAL"],
+    },
+    referenceId: { type: String, trim: true, maxlength: 100 },
+    notes: { type: String, trim: true, maxlength: 500 },
+    verifiedVerbalDetails: {
+      verifiedBy: { type: String },
+      verifiedAt: { type: Date },
+      context: { type: String, maxlength: 300 },
+    },
+    performedBy: { type: String, required: true },
+    performedByName: { type: String },
+    timestamp: { type: Date, default: Date.now },
   },
   { _id: false }
 );
@@ -129,6 +166,10 @@ const CustomerSchema = new Schema<ICustomerDocument>(
     },
     consentEvidence: {
       type: ConsentEvidenceSchema,
+    },
+    consentAuditLog: {
+      type: [ConsentAuditEntrySchema],
+      default: [],
     },
     totalVisits: {
       type: Number,
