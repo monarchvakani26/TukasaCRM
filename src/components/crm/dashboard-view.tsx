@@ -185,9 +185,9 @@ export function DashboardView({ userRole, userName }: DashboardViewProps) {
       </div>
 
       {/* Greeting and Header Bar */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h2 className="font-serif text-2xl md:text-3xl font-bold tracking-tight text-foreground">
+      <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+        <div className="min-w-0">
+          <h2 className="font-serif text-2xl xl:text-3xl font-bold tracking-tight text-foreground">
             Welcome, {userName || "Salon Team"}
           </h2>
           <p className="text-sm text-muted-foreground mt-1">
@@ -196,7 +196,7 @@ export function DashboardView({ userRole, userName }: DashboardViewProps) {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           {canManageFrontDesk ? (
             <>
               <Button
@@ -233,13 +233,13 @@ export function DashboardView({ userRole, userName }: DashboardViewProps) {
       </div>
 
       {/* KPI Cards Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 md:gap-5">
         <Card className="border-border/70 hover:border-primary/40 transition-colors">
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
+          <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground min-w-0">
               Total Appointments
             </CardTitle>
-            <div className="h-9 w-9 rounded-lg bg-primary/10 flex items-center justify-center text-primary">
+            <div className="h-9 w-9 shrink-0 rounded-lg bg-primary/10 flex items-center justify-center text-primary">
               <Calendar className="h-5 w-5" />
             </div>
           </CardHeader>
@@ -262,11 +262,11 @@ export function DashboardView({ userRole, userName }: DashboardViewProps) {
 
         {canManageFrontDesk ? (
           <Card className="border-border/70 hover:border-primary/40 transition-colors">
-            <CardHeader className="flex flex-row items-center justify-between pb-2">
-              <CardTitle className="text-sm font-medium text-muted-foreground">
+            <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
+              <CardTitle className="text-sm font-medium text-muted-foreground min-w-0">
                 Projected Day Revenue
               </CardTitle>
-              <div className="h-9 w-9 rounded-lg bg-emerald-500/10 flex items-center justify-center text-emerald-600">
+              <div className="h-9 w-9 shrink-0 rounded-lg bg-emerald-500/10 flex items-center justify-center text-emerald-600">
                 <IndianRupee className="h-5 w-5" />
               </div>
             </CardHeader>
@@ -281,11 +281,11 @@ export function DashboardView({ userRole, userName }: DashboardViewProps) {
           </Card>
         ) : (
           <Card className="border-border/70 hover:border-primary/40 transition-colors">
-            <CardHeader className="flex flex-row items-center justify-between pb-2">
-              <CardTitle className="text-sm font-medium text-muted-foreground">
+            <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
+              <CardTitle className="text-sm font-medium text-muted-foreground min-w-0">
                 Upcoming &amp; Pending
               </CardTitle>
-              <div className="h-9 w-9 rounded-lg bg-sky-500/10 flex items-center justify-center text-sky-600">
+              <div className="h-9 w-9 shrink-0 rounded-lg bg-sky-500/10 flex items-center justify-center text-sky-600">
                 <Clock className="h-5 w-5" />
               </div>
             </CardHeader>
@@ -301,11 +301,11 @@ export function DashboardView({ userRole, userName }: DashboardViewProps) {
         )}
 
         <Card className="border-border/70 hover:border-primary/40 transition-colors">
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
+          <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground min-w-0">
               Expected Clients
             </CardTitle>
-            <div className="h-9 w-9 rounded-lg bg-salon-gold/15 flex items-center justify-center text-salon-800">
+            <div className="h-9 w-9 shrink-0 rounded-lg bg-salon-gold/15 flex items-center justify-center text-salon-800">
               <Users className="h-5 w-5" />
             </div>
           </CardHeader>
@@ -320,11 +320,11 @@ export function DashboardView({ userRole, userName }: DashboardViewProps) {
         </Card>
 
         <Card className="border-border/70 hover:border-primary/40 transition-colors">
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
+          <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground min-w-0">
               Stylists on Duty
             </CardTitle>
-            <div className="h-9 w-9 rounded-lg bg-salon-200 flex items-center justify-center text-salon-900">
+            <div className="h-9 w-9 shrink-0 rounded-lg bg-salon-200 flex items-center justify-center text-salon-900">
               <UserCheck className="h-5 w-5" />
             </div>
           </CardHeader>
@@ -342,9 +342,9 @@ export function DashboardView({ userRole, userName }: DashboardViewProps) {
       {/* Daily Collection Summaries Card (Requirement 14 - OWNER & RECEPTIONIST only) */}
       {canManageFrontDesk && metrics.collections && (
         <Card className="border-border/80 bg-card shadow-sm">
-          <CardHeader className="pb-3 border-b border-border/70 flex flex-row items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Receipt className="h-5 w-5 text-primary" />
+          <CardHeader className="pb-3 border-b border-border/70 flex flex-row flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <Receipt className="h-5 w-5 text-primary shrink-0" />
               <CardTitle className="text-base font-bold">
                 Daily Financial Collection Summary ({selectedDate})
               </CardTitle>
@@ -353,13 +353,13 @@ export function DashboardView({ userRole, userName }: DashboardViewProps) {
               size="sm"
               variant="outline"
               onClick={() => router.push("/invoices")}
-              className="text-xs h-8"
+              className="text-xs h-9 shrink-0"
             >
               Open Invoices
             </Button>
           </CardHeader>
           <CardContent className="pt-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 text-xs">
               <div className="rounded-xl border border-border p-3 bg-muted/20">
                 <span className="text-muted-foreground font-semibold uppercase text-[10px]">
                   Total Billed
@@ -458,7 +458,101 @@ export function DashboardView({ userRole, userName }: DashboardViewProps) {
               )}
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+              {/* Mobile Card View */}
+              <div className="md:hidden divide-y divide-border/60">
+                {appointments.map((item) => (
+                  <div key={`mob-${item.id}`} className="p-4 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-1.5 font-medium text-sm text-foreground">
+                          <Clock className="h-4 w-4 text-muted-foreground" />
+                          <span>{item.time}</span>
+                          <span className="text-xs text-muted-foreground">- {item.endTime}</span>
+                        </div>
+                        <p className="text-[11px] font-mono text-muted-foreground">{item.reference}</p>
+                      </div>
+                      {getStatusBadge(item.status)}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-sm text-foreground">{item.customerName}</p>
+                        <p className="text-muted-foreground">{item.customerPhone}</p>
+                      </div>
+                      <p className="font-bold text-sm text-foreground shrink-0">
+                        {formatCurrency(item.price)}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="text-muted-foreground">
+                        {item.serviceName} ({item.durationMinutes}m)
+                      </span>
+                      <span className="inline-flex items-center rounded-md bg-secondary px-2 py-0.5 text-[11px] font-medium text-secondary-foreground">
+                        {item.staffName}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      {item.status === "CONFIRMED" && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          isLoading={updatingId === item.id}
+                          onClick={() => handleUpdateStatus(item.id, "IN_SERVICE")}
+                          className="h-9 px-3 text-xs text-sky-700 hover:bg-sky-50 flex-1"
+                        >
+                          <Play className="h-3.5 w-3.5 mr-1" />
+                          <span>Start</span>
+                        </Button>
+                      )}
+                      {item.status === "IN_SERVICE" && (
+                        <Button
+                          size="sm"
+                          variant="default"
+                          isLoading={updatingId === item.id}
+                          onClick={() => handleUpdateStatus(item.id, "COMPLETED")}
+                          className="h-9 px-3 text-xs bg-emerald-600 hover:bg-emerald-700 text-white flex-1"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5 mr-1" />
+                          <span>Complete</span>
+                        </Button>
+                      )}
+                      {canManageFrontDesk && item.status === "COMPLETED" && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => router.push("/invoices")}
+                          className="h-9 px-3 text-xs text-primary hover:bg-primary/10 flex-1"
+                        >
+                          <span>Bill / Receipt</span>
+                        </Button>
+                      )}
+                      {item.status !== "COMPLETED" && item.status !== "CANCELLED" && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          isLoading={updatingId === item.id}
+                          onClick={() => handleUpdateStatus(item.id, "CANCELLED")}
+                          className="h-9 px-3 text-xs text-muted-foreground hover:text-destructive"
+                          title="Cancel Booking"
+                        >
+                          <XCircle className="h-4 w-4" />
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Desktop / Tablet Table */}
+              <div
+                tabIndex={0}
+                role="region"
+                aria-label="Today's appointments queue table"
+                className="hidden md:block overflow-x-auto"
+              >
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-border/80 bg-muted/30 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
@@ -592,6 +686,7 @@ export function DashboardView({ userRole, userName }: DashboardViewProps) {
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </CardContent>
       </Card>

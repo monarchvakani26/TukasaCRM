@@ -446,7 +446,7 @@ export function CampaignsView() {
             <button
               key={st}
               onClick={() => setStatusFilter(st)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+              className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-all ${
                 statusFilter === st
                   ? "bg-emerald-600 text-white shadow-sm"
                   : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
@@ -878,7 +878,7 @@ export function CampaignsView() {
       {/* Lifecycle Action Confirmation Dialog */}
       {actionCampaign && actionType && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="w-full max-w-md bg-card border border-border rounded-2xl shadow-2xl p-6 space-y-4">
+          <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto bg-card border border-border rounded-2xl shadow-2xl p-6 space-y-4">
             <div className="flex items-center gap-2.5">
               <AlertCircle className="h-5 w-5 text-amber-600" />
               <h4 className="font-bold text-base text-foreground">

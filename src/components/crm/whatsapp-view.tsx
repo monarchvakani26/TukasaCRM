@@ -484,28 +484,39 @@ export function WhatsAppView({ userRole }: { userRole?: string }) {
       </div>
 
       {/* Navigation Tabs */}
-      <div className="flex border-b border-border/80 gap-6 text-sm font-semibold">
+      <div
+        role="tablist"
+        aria-label="WhatsApp Console Sections"
+        tabIndex={0}
+        className="flex overflow-x-auto border-b border-border/80 gap-5 sm:gap-6 text-sm font-semibold pb-px"
+      >
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "LOGS"}
           onClick={() => setActiveTab("LOGS")}
-          className={`pb-3 flex items-center gap-2 border-b-2 transition-colors ${
+          className={`min-h-[44px] pb-3 pt-1 shrink-0 whitespace-nowrap flex items-center gap-2 border-b-2 transition-colors ${
             activeTab === "LOGS"
               ? "border-emerald-600 text-emerald-600 font-bold"
               : "border-transparent text-muted-foreground hover:text-foreground"
           }`}
         >
-          <MessageSquare className="h-4 w-4" />
+          <MessageSquare className="h-4 w-4 shrink-0" />
           <span>Message Logs & Audit Trail</span>
         </button>
 
         <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "QUEUE"}
           onClick={() => setActiveTab("QUEUE")}
-          className={`pb-3 flex items-center gap-2 border-b-2 transition-colors ${
+          className={`min-h-[44px] pb-3 pt-1 shrink-0 whitespace-nowrap flex items-center gap-2 border-b-2 transition-colors ${
             activeTab === "QUEUE"
               ? "border-emerald-600 text-emerald-600 font-bold"
               : "border-transparent text-muted-foreground hover:text-foreground"
           }`}
         >
-          <Clock className="h-4 w-4" />
+          <Clock className="h-4 w-4 shrink-0" />
           <span>Automated Scheduled Queue</span>
           {jobCounts.PENDING > 0 && (
             <span className="rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-bold px-2 py-0.5">
@@ -517,26 +528,32 @@ export function WhatsAppView({ userRole }: { userRole?: string }) {
         {userRole === "OWNER" && (
           <>
             <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "CAMPAIGNS"}
               onClick={() => setActiveTab("CAMPAIGNS")}
-              className={`pb-3 flex items-center gap-2 border-b-2 transition-colors ${
+              className={`min-h-[44px] pb-3 pt-1 shrink-0 whitespace-nowrap flex items-center gap-2 border-b-2 transition-colors ${
                 activeTab === "CAMPAIGNS"
                   ? "border-emerald-600 text-emerald-600 font-bold"
                   : "border-transparent text-muted-foreground hover:text-foreground"
               }`}
             >
-              <Send className="h-4 w-4" />
+              <Send className="h-4 w-4 shrink-0" />
               <span>Promotional Campaigns</span>
             </button>
 
             <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "RETENTION"}
               onClick={() => setActiveTab("RETENTION")}
-              className={`pb-3 flex items-center gap-2 border-b-2 transition-colors ${
+              className={`min-h-[44px] pb-3 pt-1 shrink-0 whitespace-nowrap flex items-center gap-2 border-b-2 transition-colors ${
                 activeTab === "RETENTION"
                   ? "border-emerald-600 text-emerald-600 font-bold"
                   : "border-transparent text-muted-foreground hover:text-foreground"
               }`}
             >
-              <RotateCcw className="h-4 w-4" />
+              <RotateCcw className="h-4 w-4 shrink-0" />
               <span>Retention & Win-Back Automations</span>
             </button>
           </>
@@ -548,7 +565,7 @@ export function WhatsAppView({ userRole }: { userRole?: string }) {
           {/* Filter Toolbar */}
           <Card className="border-border/80 p-3 sm:p-4">
         <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
-          <div className="relative flex-1">
+          <div className="relative flex-1 min-w-0">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
               placeholder="Search phone number, customer name, template, or Meta ID..."
@@ -559,13 +576,14 @@ export function WhatsAppView({ userRole }: { userRole?: string }) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1.5 bg-muted/50 p-1 rounded-lg border border-border text-xs">
+            <div className="flex flex-wrap items-center gap-1.5 bg-muted/50 p-1 rounded-lg border border-border text-xs">
               <span className="text-muted-foreground px-2 font-medium">Status:</span>
               {["ALL", "SENT", "DELIVERED", "READ", "FAILED"].map((st) => (
                 <button
                   key={st}
+                  type="button"
                   onClick={() => setStatusFilter(st)}
-                  className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                  className={`min-h-[34px] px-2.5 py-1 rounded-md font-medium transition-colors ${
                     statusFilter === st
                       ? "bg-background text-foreground shadow-xs font-semibold"
                       : "text-muted-foreground hover:text-foreground"
@@ -576,13 +594,14 @@ export function WhatsAppView({ userRole }: { userRole?: string }) {
               ))}
             </div>
 
-            <div className="flex items-center gap-1.5 bg-muted/50 p-1 rounded-lg border border-border text-xs">
+            <div className="flex flex-wrap items-center gap-1.5 bg-muted/50 p-1 rounded-lg border border-border text-xs">
               <span className="text-muted-foreground px-2 font-medium">Type:</span>
               {["ALL", "OUTBOUND", "INBOUND"].map((dir) => (
                 <button
                   key={dir}
+                  type="button"
                   onClick={() => setDirectionFilter(dir)}
-                  className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                  className={`min-h-[34px] px-2.5 py-1 rounded-md font-medium transition-colors ${
                     directionFilter === dir
                       ? "bg-background text-foreground shadow-xs font-semibold"
                       : "text-muted-foreground hover:text-foreground"
@@ -596,9 +615,144 @@ export function WhatsAppView({ userRole }: { userRole?: string }) {
         </div>
       </Card>
 
-      {/* Message History Table */}
+      {/* Message History List & Table */}
       <Card className="border-border/80 overflow-hidden shadow-xs">
-        <div className="overflow-x-auto">
+        {/* Mobile Card View */}
+        <div className="md:hidden divide-y divide-border/60">
+          {isLoading ? (
+            <div className="py-12 px-4 text-center text-muted-foreground text-xs">
+              <RefreshCw className="h-6 w-6 animate-spin mx-auto text-primary mb-2" />
+              <span>Loading WhatsApp message history...</span>
+            </div>
+          ) : messages.length === 0 ? (
+            <div className="py-12 px-4 text-center text-muted-foreground text-xs">
+              <MessageSquare className="h-8 w-8 mx-auto text-muted-foreground/40 mb-2" />
+              <p className="font-medium text-foreground">No WhatsApp messages found</p>
+              <p className="text-[11px] mt-0.5">
+                Messages dispatched or customer replies will appear here in real-time.
+              </p>
+            </div>
+          ) : (
+            messages.map((msg) => {
+              const isOutbound = msg.direction === "OUTBOUND";
+              return (
+                <div key={`mob-${msg.id}`} className="p-4 space-y-2.5 text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`p-1.5 rounded-md shrink-0 ${
+                          isOutbound
+                            ? "bg-primary/10 text-primary"
+                            : "bg-blue-500/10 text-blue-600"
+                        }`}
+                      >
+                        {isOutbound ? (
+                          <ArrowUpRight className="h-3.5 w-3.5" />
+                        ) : (
+                          <ArrowDownLeft className="h-3.5 w-3.5" />
+                        )}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="font-semibold text-foreground truncate">{msg.customerName}</p>
+                        <p className="font-mono text-[11px] text-muted-foreground">+{msg.recipientPhone}</p>
+                      </div>
+                    </div>
+                    <Badge
+                      variant={
+                        msg.status === "READ" || msg.status === "DELIVERED"
+                          ? "success"
+                          : msg.status === "QUEUED"
+                          ? "warning"
+                          : msg.status === "FAILED"
+                          ? "danger"
+                          : "outline"
+                      }
+                      className="text-[10px] shrink-0"
+                    >
+                      {msg.status}
+                    </Badge>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] bg-muted/30 rounded-lg p-2.5 border border-border/60">
+                    <div className="min-w-0">
+                      {isOutbound ? (
+                        <span className="font-mono text-primary font-semibold break-all">
+                          {msg.templateName}
+                        </span>
+                      ) : (
+                        <span className="text-foreground font-medium">
+                          &ldquo;{msg.bodyText || ""}&rdquo;
+                        </span>
+                      )}
+                    </div>
+                    <span className="text-[10px] text-muted-foreground shrink-0">
+                      {formatDate(msg.createdAt)}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <span className="text-[11px] text-muted-foreground">
+                      Consent:{" "}
+                      <span
+                        className={`font-semibold ${
+                          msg.customerConsent === "CONSENTED"
+                            ? "text-emerald-600"
+                            : msg.customerConsent === "OPTED_OUT"
+                            ? "text-rose-600"
+                            : "text-amber-600"
+                        }`}
+                      >
+                        {msg.customerConsent}
+                      </span>
+                    </span>
+
+                    {msg.status === "FAILED" && (
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() =>
+                            setSelectedError({
+                              phone: msg.recipientPhone,
+                              template: msg.templateName,
+                              error: msg.error,
+                            })
+                          }
+                          className="h-9 px-2.5 text-xs text-rose-600 hover:bg-rose-50 border-rose-200"
+                        >
+                          <Eye className="h-3.5 w-3.5 mr-1" />
+                          <span>Error</span>
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => handleRetry(msg.id)}
+                          disabled={retryingLogId === msg.id}
+                          className="h-9 px-2.5 text-xs hover:bg-primary/10 text-primary border-primary/20"
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 mr-1 ${
+                              retryingLogId === msg.id ? "animate-spin" : ""
+                            }`}
+                          />
+                          <span>Retry</span>
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Desktop & Tablet Table */}
+        <div
+          tabIndex={0}
+          role="region"
+          aria-label="WhatsApp message history table"
+          className="hidden md:block overflow-x-auto"
+        >
           <table className="w-full text-left text-xs border-collapse">
             <thead>
               <tr className="bg-muted/50 border-b border-border text-muted-foreground font-semibold">
@@ -862,9 +1016,86 @@ export function WhatsAppView({ userRole }: { userRole?: string }) {
             </div>
           </Card>
 
-          {/* Scheduled Jobs Table */}
+          {/* Scheduled Jobs List & Table */}
           <Card className="border-border/80 overflow-hidden shadow-xs">
-            <div className="overflow-x-auto">
+            {/* Mobile Card View */}
+            <div className="md:hidden divide-y divide-border/60">
+              {isLoadingJobs ? (
+                <div className="py-12 px-4 text-center text-muted-foreground text-xs">
+                  <RefreshCw className="h-6 w-6 animate-spin mx-auto text-primary mb-2" />
+                  <span>Loading scheduled WhatsApp jobs...</span>
+                </div>
+              ) : scheduledJobs.length === 0 ? (
+                <div className="py-12 px-4 text-center text-muted-foreground text-xs">
+                  <Clock className="h-8 w-8 mx-auto text-muted-foreground/40 mb-2" />
+                  <p className="font-medium text-foreground">No scheduled jobs in queue</p>
+                  <p className="text-[11px] mt-0.5 text-muted-foreground">
+                    Reminders (24 hours prior) and follow-up jobs will appear here when appointments are booked.
+                  </p>
+                </div>
+              ) : (
+                scheduledJobs.map((job) => (
+                  <div key={`mob-job-${job.id}`} className="p-4 space-y-2 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="font-semibold text-foreground">
+                          {job.jobType === "APPOINTMENT_REMINDER"
+                            ? "24-Hour Reminder"
+                            : job.jobType === "SERVICE_FOLLOWUP"
+                            ? "Post-Visit Follow-Up"
+                            : "Digital Receipt"}
+                        </p>
+                        <p className="text-muted-foreground mt-0.5">
+                          {job.customerName} • <span className="font-mono">+91 {job.recipientPhone}</span>
+                        </p>
+                      </div>
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold shrink-0 ${
+                          job.status === "COMPLETED"
+                            ? "bg-emerald-100 text-emerald-800"
+                            : job.status === "PROCESSING"
+                            ? "bg-sky-100 text-sky-800 animate-pulse"
+                            : job.status === "FAILED"
+                            ? "bg-rose-100 text-rose-800"
+                            : job.status === "CANCELLED"
+                            ? "bg-gray-100 text-gray-700"
+                            : "bg-amber-100 text-amber-800"
+                        }`}
+                      >
+                        {job.status}
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground pt-1">
+                      <span>
+                        {job.scheduledFor
+                          ? new Date(job.scheduledFor).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })
+                          : "Immediate"}{" "}
+                        • {job.attempts}/{job.maxAttempts} attempts
+                      </span>
+                      {(job.status === "PENDING" || job.status === "FAILED") && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handleProcessQueue(job.id)}
+                          disabled={isProcessingQueue}
+                          className="h-9 px-3 text-xs text-emerald-700 border-emerald-300 hover:bg-emerald-50"
+                        >
+                          Process Now
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div
+              tabIndex={0}
+              role="region"
+              aria-label="Automated scheduled WhatsApp queue table"
+              className="hidden md:block overflow-x-auto"
+            >
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
                   <tr className="bg-muted/50 border-b border-border text-muted-foreground font-semibold">
@@ -1023,8 +1254,8 @@ export function WhatsAppView({ userRole }: { userRole?: string }) {
       {/* Modal: Send Test Message */}
       {showTestModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-card w-full max-w-md rounded-2xl border border-border shadow-2xl overflow-hidden animate-in fade-in zoom-in-95">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-border bg-muted/40">
+          <div className="bg-card w-full max-w-md max-h-[90dvh] flex flex-col rounded-2xl border border-border shadow-2xl overflow-hidden animate-in fade-in zoom-in-95">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-border bg-muted/40 shrink-0">
               <div className="flex items-center gap-2">
                 <Send className="h-4 w-4 text-emerald-600" />
                 <h3 className="font-semibold text-sm text-foreground">
@@ -1032,14 +1263,16 @@ export function WhatsAppView({ userRole }: { userRole?: string }) {
                 </h3>
               </div>
               <button
+                type="button"
+                aria-label="Close test message dialog"
                 onClick={() => setShowTestModal(false)}
-                className="text-muted-foreground hover:text-foreground"
+                className="h-9 w-9 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <form onSubmit={handleSendTestMessage} className="p-5 space-y-4">
+            <form onSubmit={handleSendTestMessage} className="p-5 space-y-4 overflow-y-auto flex-1">
               <div>
                 <label className="block text-xs font-semibold text-foreground mb-1">
                   Recipient Mobile Number (Indian 10-Digit)
@@ -1143,21 +1376,23 @@ export function WhatsAppView({ userRole }: { userRole?: string }) {
       {/* Modal: Error Diagnostic View */}
       {selectedError && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-card w-full max-w-lg rounded-2xl border border-border shadow-2xl overflow-hidden animate-in fade-in zoom-in-95">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-border bg-rose-500/10 text-rose-900">
+          <div className="bg-card w-full max-w-lg max-h-[90dvh] flex flex-col rounded-2xl border border-border shadow-2xl overflow-hidden animate-in fade-in zoom-in-95">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-border bg-rose-500/10 text-rose-900 shrink-0">
               <div className="flex items-center gap-2">
                 <AlertCircle className="h-4 w-4 text-rose-600" />
                 <h3 className="font-semibold text-sm">WhatsApp Delivery Failure Details</h3>
               </div>
               <button
+                type="button"
+                aria-label="Close error details dialog"
                 onClick={() => setSelectedError(null)}
-                className="text-muted-foreground hover:text-foreground"
+                className="h-9 w-9 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="p-5 space-y-3 text-xs">
+            <div className="p-5 space-y-3 text-xs overflow-y-auto flex-1">
               <div className="grid grid-cols-2 gap-2 pb-2 border-b border-border">
                 <div>
                   <span className="text-muted-foreground">Recipient Phone:</span>

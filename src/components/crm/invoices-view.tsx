@@ -548,13 +548,13 @@ export function InvoicesView({ userRole }: { userRole?: string }) {
       </div>
 
       {/* KPI Financial Overview Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 md:gap-5">
         <Card className="border-border/70 hover:border-primary/40 transition-colors">
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
+          <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground min-w-0">
               Total Revenue Billed
             </CardTitle>
-            <div className="h-9 w-9 rounded-lg bg-primary/10 flex items-center justify-center text-primary">
+            <div className="h-9 w-9 shrink-0 rounded-lg bg-primary/10 flex items-center justify-center text-primary">
               <Receipt className="h-5 w-5" />
             </div>
           </CardHeader>
@@ -569,11 +569,11 @@ export function InvoicesView({ userRole }: { userRole?: string }) {
         </Card>
 
         <Card className="border-border/70 hover:border-primary/40 transition-colors">
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
+          <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground min-w-0">
               Total Collected (Cash/UPI)
             </CardTitle>
-            <div className="h-9 w-9 rounded-lg bg-emerald-500/10 flex items-center justify-center text-emerald-600">
+            <div className="h-9 w-9 shrink-0 rounded-lg bg-emerald-500/10 flex items-center justify-center text-emerald-600">
               <CheckCircle2 className="h-5 w-5" />
             </div>
           </CardHeader>
@@ -588,11 +588,11 @@ export function InvoicesView({ userRole }: { userRole?: string }) {
         </Card>
 
         <Card className="border-border/70 hover:border-primary/40 transition-colors">
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
+          <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground min-w-0">
               Outstanding Receivables
             </CardTitle>
-            <div className="h-9 w-9 rounded-lg bg-rose-500/10 flex items-center justify-center text-rose-600">
+            <div className="h-9 w-9 shrink-0 rounded-lg bg-rose-500/10 flex items-center justify-center text-rose-600">
               <Clock className="h-5 w-5" />
             </div>
           </CardHeader>
@@ -607,11 +607,11 @@ export function InvoicesView({ userRole }: { userRole?: string }) {
         </Card>
 
         <Card className="border-border/70 hover:border-primary/40 transition-colors">
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
+          <CardHeader className="flex flex-row items-center justify-between gap-2 pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground min-w-0">
               Collection Rate
             </CardTitle>
-            <div className="h-9 w-9 rounded-lg bg-salon-gold/15 flex items-center justify-center text-salon-800">
+            <div className="h-9 w-9 shrink-0 rounded-lg bg-salon-gold/15 flex items-center justify-center text-salon-800">
               <IndianRupee className="h-5 w-5" />
             </div>
           </CardHeader>
@@ -630,19 +630,19 @@ export function InvoicesView({ userRole }: { userRole?: string }) {
 
       {/* Filter and Search Bar */}
       <Card className="border-border/80">
-        <CardContent className="p-4 flex flex-col md:flex-row items-center justify-between gap-3">
-          <div className="relative flex-1 w-full">
+        <CardContent className="p-4 flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-3">
+          <div className="relative flex-1 min-w-0 w-full">
             <Search className="absolute left-3.5 top-3.5 h-4 w-4 text-muted-foreground pointer-events-none" />
             <Input
               aria-label="Search invoices by invoice number or client phone"
-              placeholder="Search by invoice number (INV-...) or client name/phone..."
+              placeholder="Search by invoice # or client..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="pl-10 h-11 text-sm bg-background"
             />
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+          <div className="flex flex-wrap items-center gap-2 w-full xl:w-auto">
             <input
               type="date"
               aria-label="Filter by invoice date"
@@ -704,141 +704,247 @@ export function InvoicesView({ userRole }: { userRole?: string }) {
               </p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-border/80 bg-muted/30 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-                    <th className="py-3.5 px-4 md:px-6">Invoice # & Date</th>
-                    <th className="py-3.5 px-4 md:px-6">Customer</th>
-                    <th className="py-3.5 px-4 md:px-6">Items Summary</th>
-                    <th className="py-3.5 px-4 md:px-6">Total Billed</th>
-                    <th className="py-3.5 px-4 md:px-6">Paid / Due</th>
-                    <th className="py-3.5 px-4 md:px-6">Status & Mode</th>
-                    <th className="py-3.5 px-4 md:px-6 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/60 text-sm">
-                  {invoices.map((inv) => (
-                    <tr
-                      key={inv.id}
-                      className="hover:bg-muted/30 transition-colors"
-                    >
-                      <td className="py-4 px-4 md:px-6 whitespace-nowrap">
-                        <p className="font-mono font-bold text-foreground">
+            <>
+              {/* Mobile Card View */}
+              <div className="md:hidden divide-y divide-border/60">
+                {invoices.map((inv) => (
+                  <div key={`mob-${inv.id}`} className="p-4 space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="font-mono font-bold text-sm text-foreground">
                           {inv.invoiceNumber}
                         </p>
                         <p className="text-xs text-muted-foreground">
                           {formatDate(inv.createdAt)}
                         </p>
-                        {inv.appointmentReference && (
-                          <span className="text-[10px] font-mono text-muted-foreground">
-                            Apt: {inv.appointmentReference}
-                          </span>
-                        )}
-                      </td>
-
-                      <td className="py-4 px-4 md:px-6">
-                        <p className="font-semibold text-foreground">
-                          {inv.customerName}
+                      </div>
+                      <div className="text-right">
+                        <p className="font-bold text-sm text-foreground">
+                          {formatCurrency(inv.total)}
                         </p>
-                        <p className="text-xs text-muted-foreground font-mono">
-                          +91 {inv.customerPhone}
-                        </p>
-                        {inv.receiptSentAt && (
-                          <span
-                            className="inline-flex items-center gap-0.5 text-[10px] font-medium text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded mt-0.5"
-                            title={`Receipt sent via WhatsApp: ${new Date(inv.receiptSentAt).toLocaleString()}`}
-                          >
-                            <MessageSquare className="h-2.5 w-2.5" /> WhatsApp Sent
-                          </span>
-                        )}
-                      </td>
-
-                      <td className="py-4 px-4 md:px-6">
-                        <p className="text-xs font-medium text-foreground line-clamp-1">
-                          {inv.items.map((i) => i.description).join(", ")}
-                        </p>
-                        <span className="text-[11px] text-muted-foreground">
-                          {inv.itemsCount} line item{inv.itemsCount > 1 ? "s" : ""}
-                        </span>
-                      </td>
-
-                      <td className="py-4 px-4 md:px-6 whitespace-nowrap font-bold text-foreground">
-                        {formatCurrency(inv.total)}
-                      </td>
-
-                      <td className="py-4 px-4 md:px-6 whitespace-nowrap">
-                        <p className="text-xs font-semibold text-emerald-600">
+                        <p className="text-[11px] font-semibold text-emerald-600">
                           Paid: {formatCurrency(inv.paidAmount)}
                         </p>
                         {inv.balanceAmount > 0 && (
-                          <p className="text-xs font-bold text-rose-600">
+                          <p className="text-[11px] font-bold text-rose-600">
                             Due: {formatCurrency(inv.balanceAmount)}
                           </p>
                         )}
-                      </td>
+                      </div>
+                    </div>
 
-                      <td className="py-4 px-4 md:px-6 whitespace-nowrap">
-                        <div className="space-y-1">
-                          {getStatusBadge(inv.paymentStatus)}
-                          <div className="flex items-center gap-1 text-[11px] text-muted-foreground font-medium">
-                            {getPaymentMethodIcon(inv.paymentMethod)}
-                            <span>{inv.paymentMethod}</span>
-                          </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-foreground">{inv.customerName}</p>
+                        <p className="font-mono text-muted-foreground whitespace-nowrap">
+                          +91 {inv.customerPhone}
+                        </p>
+                      </div>
+                      <div className="flex flex-col items-end gap-1">
+                        {getStatusBadge(inv.paymentStatus)}
+                        <div className="flex items-center gap-1 text-[11px] text-muted-foreground font-medium">
+                          {getPaymentMethodIcon(inv.paymentMethod)}
+                          <span>{inv.paymentMethod}</span>
                         </div>
-                      </td>
+                      </div>
+                    </div>
 
-                      <td className="py-4 px-4 md:px-6 whitespace-nowrap text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            isLoading={sendingReceiptId === inv.id}
-                            onClick={() => handleSendWhatsAppReceipt(inv.id)}
-                            className="h-8 px-2 text-xs text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50"
-                            title="Send WhatsApp Receipt"
-                          >
-                            <MessageSquare className="h-3.5 w-3.5" />
-                          </Button>
+                    <p className="text-xs text-muted-foreground line-clamp-1">
+                      {inv.items.map((i) => i.description).join(", ")} ({inv.itemsCount} item{inv.itemsCount > 1 ? "s" : ""})
+                    </p>
 
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            className="h-8 px-2.5 text-xs gap-1"
-                            onClick={() => openReceiptPreview(inv)}
-                            title="View Receipt"
-                          >
-                            <Eye className="h-3.5 w-3.5" />
-                            <span>Receipt</span>
-                          </Button>
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-9 px-3 text-xs gap-1.5 flex-1"
+                        onClick={() => openReceiptPreview(inv)}
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        <span>Receipt</span>
+                      </Button>
 
-                          <a
-                            href={`/api/crm/invoices/${inv.id}/pdf`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center justify-center h-8 w-8 rounded-lg border border-border bg-card text-foreground hover:bg-muted"
-                            title="Download PDF"
-                          >
-                            <Download className="h-3.5 w-3.5" />
-                          </a>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        isLoading={sendingReceiptId === inv.id}
+                        onClick={() => handleSendWhatsAppReceipt(inv.id)}
+                        className="h-9 px-3 text-xs text-emerald-700 border-emerald-200 hover:bg-emerald-50 gap-1"
+                        aria-label={`Send WhatsApp Receipt for ${inv.invoiceNumber}`}
+                      >
+                        <MessageSquare className="h-3.5 w-3.5" />
+                        <span>WhatsApp</span>
+                      </Button>
 
-                          {inv.balanceAmount > 0 && !isStaffOnly && (
+                      <a
+                        href={`/api/crm/invoices/${inv.id}/pdf`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center justify-center h-9 w-9 rounded-lg border border-border bg-card text-foreground hover:bg-muted shrink-0"
+                        aria-label={`Download PDF for ${inv.invoiceNumber}`}
+                      >
+                        <Download className="h-4 w-4" />
+                      </a>
+
+                      {inv.balanceAmount > 0 && !isStaffOnly && (
+                        <Button
+                          size="sm"
+                          variant="default"
+                          className="h-9 px-3 text-xs bg-emerald-600 hover:bg-emerald-700 text-white"
+                          onClick={() => openCollectPaymentModal(inv)}
+                        >
+                          Collect
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Desktop / Tablet Table */}
+              <div
+                tabIndex={0}
+                role="region"
+                aria-label="Issued tax invoices table"
+                className="hidden md:block overflow-x-auto"
+              >
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-border/80 bg-muted/30 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                      <th className="py-3.5 px-4 md:px-6">Invoice # & Date</th>
+                      <th className="py-3.5 px-4 md:px-6">Customer</th>
+                      <th className="py-3.5 px-4 md:px-6">Items Summary</th>
+                      <th className="py-3.5 px-4 md:px-6">Total Billed</th>
+                      <th className="py-3.5 px-4 md:px-6">Paid / Due</th>
+                      <th className="py-3.5 px-4 md:px-6">Status & Mode</th>
+                      <th className="py-3.5 px-4 md:px-6 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/60 text-sm">
+                    {invoices.map((inv) => (
+                      <tr
+                        key={inv.id}
+                        className="hover:bg-muted/30 transition-colors"
+                      >
+                        <td className="py-4 px-4 md:px-6 whitespace-nowrap">
+                          <p className="font-mono font-bold text-foreground">
+                            {inv.invoiceNumber}
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            {formatDate(inv.createdAt)}
+                          </p>
+                          {inv.appointmentReference && (
+                            <span className="text-[10px] font-mono text-muted-foreground">
+                              Apt: {inv.appointmentReference}
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="py-4 px-4 md:px-6 whitespace-nowrap">
+                          <p className="font-semibold text-foreground">
+                            {inv.customerName}
+                          </p>
+                          <p className="text-xs text-muted-foreground font-mono whitespace-nowrap">
+                            +91 {inv.customerPhone}
+                          </p>
+                          {inv.receiptSentAt && (
+                            <span
+                              className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded mt-0.5 whitespace-nowrap"
+                              title={`Receipt sent via WhatsApp: ${new Date(inv.receiptSentAt).toLocaleString()}`}
+                            >
+                              <MessageSquare className="h-2.5 w-2.5 shrink-0" /> WhatsApp Sent
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="py-4 px-4 md:px-6">
+                          <p className="text-xs font-medium text-foreground line-clamp-1">
+                            {inv.items.map((i) => i.description).join(", ")}
+                          </p>
+                          <span className="text-[11px] text-muted-foreground">
+                            {inv.itemsCount} line item{inv.itemsCount > 1 ? "s" : ""}
+                          </span>
+                        </td>
+
+                        <td className="py-4 px-4 md:px-6 whitespace-nowrap font-bold text-foreground">
+                          {formatCurrency(inv.total)}
+                        </td>
+
+                        <td className="py-4 px-4 md:px-6 whitespace-nowrap">
+                          <p className="text-xs font-semibold text-emerald-600">
+                            Paid: {formatCurrency(inv.paidAmount)}
+                          </p>
+                          {inv.balanceAmount > 0 && (
+                            <p className="text-xs font-bold text-rose-600">
+                              Due: {formatCurrency(inv.balanceAmount)}
+                            </p>
+                          )}
+                        </td>
+
+                        <td className="py-4 px-4 md:px-6 whitespace-nowrap">
+                          <div className="space-y-1">
+                            {getStatusBadge(inv.paymentStatus)}
+                            <div className="flex items-center gap-1 text-[11px] text-muted-foreground font-medium">
+                              {getPaymentMethodIcon(inv.paymentMethod)}
+                              <span>{inv.paymentMethod}</span>
+                            </div>
+                          </div>
+                        </td>
+
+                        <td className="py-4 px-4 md:px-6 whitespace-nowrap text-right">
+                          <div className="flex items-center justify-end gap-1.5">
                             <Button
                               size="sm"
-                              variant="default"
-                              className="h-8 px-2.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white"
-                              onClick={() => openCollectPaymentModal(inv)}
+                              variant="ghost"
+                              isLoading={sendingReceiptId === inv.id}
+                              onClick={() => handleSendWhatsAppReceipt(inv.id)}
+                              className="h-9 px-2.5 text-xs text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50"
+                              title="Send WhatsApp Receipt"
+                              aria-label="Send WhatsApp Receipt"
                             >
-                              Collect
+                              <MessageSquare className="h-4 w-4" />
                             </Button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-9 px-3 text-xs gap-1"
+                              onClick={() => openReceiptPreview(inv)}
+                              title="View Receipt"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                              <span>Receipt</span>
+                            </Button>
+
+                            <a
+                              href={`/api/crm/invoices/${inv.id}/pdf`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center justify-center h-9 w-9 rounded-lg border border-border bg-card text-foreground hover:bg-muted"
+                              title="Download PDF"
+                              aria-label="Download PDF"
+                            >
+                              <Download className="h-4 w-4" />
+                            </a>
+
+                            {inv.balanceAmount > 0 && !isStaffOnly && (
+                              <Button
+                                size="sm"
+                                variant="default"
+                                className="h-9 px-3 text-xs bg-emerald-600 hover:bg-emerald-700 text-white"
+                                onClick={() => openCollectPaymentModal(inv)}
+                              >
+                                Collect
+                              </Button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </CardContent>
       </Card>
@@ -873,29 +979,30 @@ export function InvoicesView({ userRole }: { userRole?: string }) {
       {/* Modal: Create Invoice & Quick Checkout */}
       {showCreateModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in-50">
-          <div className="w-full max-w-3xl rounded-2xl border border-border bg-card p-6 shadow-2xl space-y-4 max-h-[92dvh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-border/80 pb-3">
+          <div className="w-full max-w-3xl rounded-2xl border border-border bg-card shadow-2xl max-h-[92dvh] flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between border-b border-border/80 px-5 sm:px-6 py-4 bg-card shrink-0">
               <div className="flex items-center gap-2">
                 <Receipt className="h-5 w-5 text-primary" />
                 <h3 className="text-lg font-bold">New Tax Invoice & Checkout</h3>
               </div>
               <button
                 type="button"
+                aria-label="Close create invoice dialog"
                 onClick={() => setShowCreateModal(false)}
-                className="text-muted-foreground hover:text-foreground"
+                className="h-9 w-9 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            {formError && (
-              <div className="flex items-center gap-2 rounded-lg bg-destructive/10 p-3 text-xs text-destructive border border-destructive/20">
-                <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>{formError}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleCreateInvoice} className="space-y-4">
+            <form onSubmit={handleCreateInvoice} className="flex flex-col flex-1 min-h-0">
+              <div className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1">
+                {formError && (
+                  <div className="flex items-center gap-2 rounded-lg bg-destructive/10 p-3 text-xs text-destructive border border-destructive/20">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>{formError}</span>
+                  </div>
+                )}
               {/* Optional: Load from Appointment */}
               {eligibleAppointments.length > 0 && (
                 <div className="rounded-xl border border-salon-300 bg-salon-50/70 p-3.5 space-y-1.5 dark:bg-muted/40">
@@ -1186,8 +1293,9 @@ export function InvoicesView({ userRole }: { userRole?: string }) {
                   <span>Send digital receipt to client on WhatsApp (+91 {customerPhone || "phone"})</span>
                 </label>
               </div>
+              </div>
 
-              <div className="flex items-center justify-end gap-3 pt-4 border-t border-border/80">
+              <div className="flex items-center justify-end gap-3 px-5 sm:px-6 py-4 border-t border-border/80 bg-card shrink-0">
                 <Button
                   type="button"
                   variant="outline"
@@ -1213,22 +1321,25 @@ export function InvoicesView({ userRole }: { userRole?: string }) {
       {/* Modal: View & Print Receipt */}
       {showReceiptModal && activeReceiptData && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in-50">
-          <div className="w-full max-w-xl rounded-2xl border border-border bg-card p-6 shadow-2xl space-y-4 max-h-[95dvh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-border/80 pb-3">
+          <div className="w-full max-w-xl rounded-2xl border border-border bg-card shadow-2xl max-h-[92dvh] flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between border-b border-border/80 px-5 sm:px-6 py-4 bg-card shrink-0">
               <h3 className="text-base font-bold">Salon Receipt Preview</h3>
               <button
                 type="button"
+                aria-label="Close receipt preview"
                 onClick={() => setShowReceiptModal(false)}
-                className="text-muted-foreground hover:text-foreground"
+                className="h-9 w-9 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <InvoiceReceipt
-              data={activeReceiptData}
-              onReceiptSent={() => fetchInvoices(pagination.page)}
-            />
+            <div className="p-5 sm:p-6 overflow-y-auto flex-1">
+              <InvoiceReceipt
+                data={activeReceiptData}
+                onReceiptSent={() => fetchInvoices(pagination.page)}
+              />
+            </div>
           </div>
         </div>
       )}
@@ -1236,19 +1347,22 @@ export function InvoicesView({ userRole }: { userRole?: string }) {
       {/* Modal: Collect Payment for Unpaid Balance */}
       {showPaymentModal && paymentTargetInvoice && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in-50">
-          <div className="w-full max-w-md rounded-2xl border border-border bg-card p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-border/80 pb-3">
-              <h3 className="text-base font-bold">
+          <div className="w-full max-w-md rounded-2xl border border-border bg-card shadow-2xl max-h-[90dvh] flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between border-b border-border/80 px-5 sm:px-6 py-4 bg-card shrink-0">
+              <h3 className="text-base font-bold truncate pr-2">
                 Collect Payment for #{paymentTargetInvoice.invoiceNumber}
               </h3>
               <button
                 type="button"
+                aria-label="Close payment modal"
                 onClick={() => setShowPaymentModal(false)}
-                className="text-muted-foreground hover:text-foreground"
+                className="h-9 w-9 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted shrink-0"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
+
+            <div className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1">
 
             <div className="rounded-xl border border-border/80 bg-muted/20 p-3 space-y-1 text-xs">
               <p className="font-semibold text-foreground">
@@ -1321,6 +1435,7 @@ export function InvoicesView({ userRole }: { userRole?: string }) {
                 </Button>
               </div>
             </form>
+            </div>
           </div>
         </div>
       )}

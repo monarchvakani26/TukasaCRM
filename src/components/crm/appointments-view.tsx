@@ -509,7 +509,131 @@ export function AppointmentsView({ userRole }: { userRole?: string }) {
               </p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+              {/* Mobile Card View */}
+              <div className="md:hidden divide-y divide-border/60">
+                {appointments.map((apt) => (
+                  <div key={`mob-${apt.id}`} className="p-4 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-1.5 font-medium text-sm text-foreground">
+                          <Clock className="h-4 w-4 text-muted-foreground" />
+                          <span>{apt.time}</span>
+                          <span className="text-xs text-muted-foreground">- {apt.endTime}</span>
+                        </div>
+                        <p className="text-[11px] font-mono text-muted-foreground">{apt.reference}</p>
+                      </div>
+                      {getStatusBadge(apt.status)}
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-sm text-foreground">{apt.customerName}</p>
+                        <p className="font-mono text-muted-foreground">+91 {apt.customerPhone}</p>
+                      </div>
+                      <p className="font-bold text-sm text-foreground shrink-0">
+                        {formatCurrency(apt.price)}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="text-muted-foreground">
+                        {apt.serviceName} ({apt.durationMinutes} mins)
+                      </span>
+                      <span className="inline-flex items-center rounded-md bg-secondary px-2 py-0.5 text-[11px] font-medium text-secondary-foreground">
+                        {apt.staffName}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      {canManageBookings &&
+                        (apt.status === "CONFIRMED" || apt.status === "PENDING") && (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              isLoading={sendingWhatsAppId === `${apt.id}_CONFIRMATION`}
+                              onClick={() => handleSendWhatsApp(apt.id, "CONFIRMATION")}
+                              className="h-9 px-2.5 text-xs text-emerald-700 border-emerald-200 hover:bg-emerald-50"
+                              aria-label={`Send WhatsApp confirmation for ${apt.customerName}`}
+                            >
+                              <MessageSquare className="h-3.5 w-3.5 mr-1" />
+                              <span>WA</span>
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              isLoading={sendingWhatsAppId === `${apt.id}_REMINDER`}
+                              onClick={() => handleSendWhatsApp(apt.id, "REMINDER")}
+                              className="h-9 px-2.5 text-xs text-sky-700 border-sky-200 hover:bg-sky-50"
+                              aria-label={`Send reminder for ${apt.customerName}`}
+                            >
+                              <Bell className="h-3.5 w-3.5 mr-1" />
+                              <span>Remind</span>
+                            </Button>
+                          </>
+                        )}
+
+                      {apt.status === "CONFIRMED" && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          isLoading={updatingId === apt.id}
+                          onClick={() => handleUpdateStatus(apt.id, "IN_SERVICE")}
+                          className="h-9 px-3 text-xs text-sky-700 hover:bg-sky-50 flex-1"
+                        >
+                          <Play className="h-3.5 w-3.5 mr-1" />
+                          <span>Start</span>
+                        </Button>
+                      )}
+
+                      {apt.status === "IN_SERVICE" && (
+                        <Button
+                          size="sm"
+                          variant="default"
+                          isLoading={updatingId === apt.id}
+                          onClick={() => handleUpdateStatus(apt.id, "COMPLETED")}
+                          className="h-9 px-3 text-xs bg-emerald-600 hover:bg-emerald-700 text-white flex-1"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5 mr-1" />
+                          <span>Complete</span>
+                        </Button>
+                      )}
+
+                      {canManageBookings && apt.status === "COMPLETED" && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => router.push(`/invoices?appointmentId=${apt.id}`)}
+                          className="h-9 px-3 text-xs text-primary hover:bg-primary/10 flex-1"
+                        >
+                          <span>Bill / Invoice</span>
+                        </Button>
+                      )}
+
+                      {apt.status !== "COMPLETED" && apt.status !== "CANCELLED" && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          isLoading={updatingId === apt.id}
+                          onClick={() => handleUpdateStatus(apt.id, "CANCELLED")}
+                          className="h-9 px-2.5 text-xs text-muted-foreground hover:text-destructive"
+                          aria-label={`Cancel appointment for ${apt.customerName}`}
+                        >
+                          <XCircle className="h-4 w-4" />
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div
+                tabIndex={0}
+                role="region"
+                aria-label="Appointments schedule table"
+                className="hidden md:block overflow-x-auto"
+              >
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-border/80 bg-muted/30 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
@@ -589,8 +713,8 @@ export function AppointmentsView({ userRole }: { userRole?: string }) {
                           {apt.source === "ONLINE_BOOKING"
                             ? "Website"
                             : apt.source === "PHONE_BOOKING"
-                            ? "Phone"
-                            : "Walk-In"}
+                              ? "Phone"
+                              : "Walk-In"}
                         </span>
                       </td>
 
@@ -606,29 +730,29 @@ export function AppointmentsView({ userRole }: { userRole?: string }) {
                         <div className="flex items-center justify-end gap-1.5">
                           {canManageBookings &&
                             (apt.status === "CONFIRMED" || apt.status === "PENDING") && (
-                            <>
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                isLoading={sendingWhatsAppId === `${apt.id}_CONFIRMATION`}
-                                onClick={() => handleSendWhatsApp(apt.id, "CONFIRMATION")}
-                                className="h-8 px-2 text-xs text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50"
-                                title="Send / Resend WhatsApp Confirmation"
-                              >
-                                <MessageSquare className="h-3.5 w-3.5" />
-                              </Button>
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                isLoading={sendingWhatsAppId === `${apt.id}_REMINDER`}
-                                onClick={() => handleSendWhatsApp(apt.id, "REMINDER")}
-                                className="h-8 px-2 text-xs text-sky-600 hover:text-sky-700 hover:bg-sky-50"
-                                title="Send WhatsApp 24h Reminder"
-                              >
-                                <Bell className="h-3.5 w-3.5" />
-                              </Button>
-                            </>
-                          )}
+                              <>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  isLoading={sendingWhatsAppId === `${apt.id}_CONFIRMATION`}
+                                  onClick={() => handleSendWhatsApp(apt.id, "CONFIRMATION")}
+                                  className="h-8 px-2 text-xs text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50"
+                                  title="Send / Resend WhatsApp Confirmation"
+                                >
+                                  <MessageSquare className="h-3.5 w-3.5" />
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  isLoading={sendingWhatsAppId === `${apt.id}_REMINDER`}
+                                  onClick={() => handleSendWhatsApp(apt.id, "REMINDER")}
+                                  className="h-8 px-2 text-xs text-sky-600 hover:text-sky-700 hover:bg-sky-50"
+                                  title="Send WhatsApp 24h Reminder"
+                                >
+                                  <Bell className="h-3.5 w-3.5" />
+                                </Button>
+                              </>
+                            )}
 
                           {apt.status === "CONFIRMED" && (
                             <Button
@@ -696,6 +820,7 @@ export function AppointmentsView({ userRole }: { userRole?: string }) {
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </CardContent>
       </Card>
@@ -703,29 +828,30 @@ export function AppointmentsView({ userRole }: { userRole?: string }) {
       {/* Modal: New Walk-In / Phone Booking (OWNER & RECEPTIONIST only) */}
       {canManageBookings && showAddModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in-50">
-          <div className="w-full max-w-lg rounded-2xl border border-border bg-card p-6 shadow-2xl space-y-4 max-h-[90dvh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-border/80 pb-3">
+          <div className="w-full max-w-lg rounded-2xl border border-border bg-card shadow-2xl max-h-[90dvh] flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between border-b border-border/80 px-5 sm:px-6 py-4 bg-card shrink-0">
               <div className="flex items-center gap-2">
                 <Sparkles className="h-5 w-5 text-primary" />
                 <h3 className="text-lg font-bold">New Salon Appointment</h3>
               </div>
               <button
                 type="button"
+                aria-label="Close appointment dialog"
                 onClick={() => setShowAddModal(false)}
-                className="text-muted-foreground hover:text-foreground"
+                className="h-9 w-9 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            {formError && (
-              <div className="flex items-center gap-2 rounded-lg bg-destructive/10 p-3 text-xs text-destructive border border-destructive/20">
-                <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>{formError}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleCreateAppointment} className="space-y-4">
+            <form onSubmit={handleCreateAppointment} className="flex flex-col flex-1 min-h-0">
+              <div className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1">
+                {formError && (
+                  <div className="flex items-center gap-2 rounded-lg bg-destructive/10 p-3 text-xs text-destructive border border-destructive/20">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>{formError}</span>
+                  </div>
+                )}
               <div>
                 <label
                   htmlFor={serviceSelectId}
@@ -747,7 +873,7 @@ export function AppointmentsView({ userRole }: { userRole?: string }) {
                 </select>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <Input
                   label="Date"
                   type="date"
@@ -981,11 +1107,10 @@ export function AppointmentsView({ userRole }: { userRole?: string }) {
                                 id={`${customerListboxId}-opt-${cust.id}`}
                                 role="option"
                                 aria-selected={idx === activeResultIndex}
-                                className={`px-3.5 py-2.5 cursor-pointer flex items-center justify-between gap-2 text-xs transition-colors ${
-                                  idx === activeResultIndex
-                                    ? "bg-primary/10 text-foreground"
-                                    : "hover:bg-muted/60"
-                                }`}
+                                className={`px-3.5 py-2.5 cursor-pointer flex items-center justify-between gap-2 text-xs transition-colors ${idx === activeResultIndex
+                                  ? "bg-primary/10 text-foreground"
+                                  : "hover:bg-muted/60"
+                                  }`}
                                 onMouseDown={(ev) => {
                                   ev.preventDefault();
                                   handleSelectCustomerOption(cust);
@@ -1073,8 +1198,9 @@ export function AppointmentsView({ userRole }: { userRole?: string }) {
                   className="w-full rounded-lg border border-input bg-card p-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
                 />
               </div>
+              </div>
 
-              <div className="flex items-center justify-end gap-3 pt-3 border-t border-border/80">
+              <div className="flex items-center justify-end gap-3 px-5 sm:px-6 py-4 border-t border-border/80 bg-card shrink-0">
                 <Button
                   type="button"
                   variant="outline"

@@ -192,7 +192,7 @@ export function StaffView({ userRole }: { userRole?: string }) {
       )}
 
       {/* Staff Grid Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-5">
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 md:gap-5">
         {staffList.map((staff) => (
           <Card
             key={staff.id}
@@ -203,19 +203,19 @@ export function StaffView({ userRole }: { userRole?: string }) {
             }`}
           >
             <CardHeader className="pb-3">
-              <div className="flex items-start justify-between">
-                <div className="flex items-center gap-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-3 min-w-0">
                   <div
-                    className="h-10 w-10 rounded-full flex items-center justify-center font-bold text-white text-sm"
+                    className="h-10 w-10 shrink-0 rounded-full flex items-center justify-center font-bold text-white text-sm"
                     style={{ backgroundColor: staff.colorCode || "#846356" }}
                   >
                     {staff.name.charAt(0)}
                   </div>
-                  <div>
-                    <CardTitle className="text-base font-bold">
+                  <div className="min-w-0">
+                    <CardTitle className="text-base font-bold truncate">
                       {staff.name}
                     </CardTitle>
-                    <p className="text-xs text-muted-foreground font-medium">
+                    <p className="text-xs text-muted-foreground font-medium truncate">
                       {staff.role}
                     </p>
                   </div>
@@ -225,14 +225,15 @@ export function StaffView({ userRole }: { userRole?: string }) {
                   <button
                     type="button"
                     onClick={() => handleToggleActive(staff.id, staff.isActive)}
-                    className={`p-1.5 rounded-lg border transition-colors ${
+                    className={`h-9 w-9 shrink-0 flex items-center justify-center rounded-lg border transition-colors ${
                       staff.isActive
                         ? "border-emerald-300 text-emerald-700 bg-emerald-50 hover:bg-emerald-100"
                         : "border-border text-muted-foreground hover:bg-muted"
                     }`}
                     title={staff.isActive ? "Deactivate Staff" : "Activate Staff"}
+                    aria-label={staff.isActive ? `Deactivate ${staff.name}` : `Activate ${staff.name}`}
                   >
-                    <Power className="h-3.5 w-3.5" />
+                    <Power className="h-4 w-4" />
                   </button>
                 )}
               </div>
@@ -288,66 +289,69 @@ export function StaffView({ userRole }: { userRole?: string }) {
       {/* Modal: Add Staff Member */}
       {showAddModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in-50">
-          <div className="w-full max-w-lg rounded-2xl border border-border bg-card p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-border/80 pb-3">
+          <div className="w-full max-w-lg rounded-2xl border border-border bg-card shadow-2xl max-h-[90dvh] flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between border-b border-border/80 px-5 sm:px-6 py-4 bg-card shrink-0">
               <div className="flex items-center gap-2">
                 <UserCheck className="h-5 w-5 text-primary" />
                 <h3 className="text-lg font-bold">Add Staff Member</h3>
               </div>
               <button
                 type="button"
+                aria-label="Close add staff dialog"
                 onClick={() => setShowAddModal(false)}
-                className="text-muted-foreground hover:text-foreground"
+                className="h-9 w-9 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            {formError && (
-              <div className="flex items-center gap-2 rounded-lg bg-destructive/10 p-3 text-xs text-destructive border border-destructive/20">
-                <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>{formError}</span>
+            <form onSubmit={handleCreateStaff} className="flex flex-col flex-1 min-h-0">
+              <div className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1">
+                {formError && (
+                  <div className="flex items-center gap-2 rounded-lg bg-destructive/10 p-3 text-xs text-destructive border border-destructive/20">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>{formError}</span>
+                  </div>
+                )}
+
+                <Input
+                  label="Full Name"
+                  required
+                  placeholder="e.g. Priya Verma"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                />
+
+                <Input
+                  label="Mobile Phone (10 digits)"
+                  required
+                  type="tel"
+                  placeholder="9816011223"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                />
+
+                <Input
+                  label="Email (Optional)"
+                  type="email"
+                  placeholder="priya@tukasa.salon"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+
+                <Input
+                  label="Salon Role / Title"
+                  placeholder="Senior Hair & Bridal Specialist"
+                  value={role}
+                  onChange={(e) => setRole(e.target.value)}
+                />
+
+                <p className="text-xs text-muted-foreground">
+                  Staff member will automatically be assigned standard salon shifts (Mon-Sat 10:00 AM - 07:00 PM) with Sunday off.
+                </p>
               </div>
-            )}
 
-            <form onSubmit={handleCreateStaff} className="space-y-4">
-              <Input
-                label="Full Name"
-                required
-                placeholder="e.g. Priya Verma"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-
-              <Input
-                label="Mobile Phone (10 digits)"
-                required
-                type="tel"
-                placeholder="9816011223"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-              />
-
-              <Input
-                label="Email (Optional)"
-                type="email"
-                placeholder="priya@tukasa.salon"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
-
-              <Input
-                label="Salon Role / Title"
-                placeholder="Senior Hair & Bridal Specialist"
-                value={role}
-                onChange={(e) => setRole(e.target.value)}
-              />
-
-              <p className="text-xs text-muted-foreground">
-                Staff member will automatically be assigned standard salon shifts (Mon-Sat 10:00 AM - 07:00 PM) with Sunday off.
-              </p>
-
-              <div className="flex items-center justify-end gap-3 pt-3 border-t border-border/80">
+              <div className="flex items-center justify-end gap-3 px-5 sm:px-6 py-4 border-t border-border/80 bg-card shrink-0">
                 <Button
                   type="button"
                   variant="outline"

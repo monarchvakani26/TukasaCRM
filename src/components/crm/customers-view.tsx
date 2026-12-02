@@ -554,8 +554,8 @@ export function CustomersView({ userRole }: { userRole?: string }) {
   return (
     <div className="space-y-6">
       {/* Top Header */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+        <div className="min-w-0">
           <h2 className="font-serif text-2xl md:text-3xl font-bold tracking-tight text-foreground">
             Customer Directory
           </h2>
@@ -565,13 +565,13 @@ export function CustomersView({ userRole }: { userRole?: string }) {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <Button
             variant="outline"
             size="sm"
             onClick={() => fetchCustomers(1)}
             isLoading={isLoading}
-            className="gap-1.5"
+            className="gap-1.5 h-10"
           >
             <RefreshCw className="h-4 w-4" />
             <span>Refresh</span>
@@ -583,7 +583,7 @@ export function CustomersView({ userRole }: { userRole?: string }) {
                 variant="outline"
                 size="sm"
                 onClick={() => setShowSegmentsModal(true)}
-                className="gap-1.5 text-xs h-9"
+                className="gap-1.5 text-xs h-10"
               >
                 <Users className="h-4 w-4 text-primary" />
                 <span>Audience Segments</span>
@@ -593,7 +593,7 @@ export function CustomersView({ userRole }: { userRole?: string }) {
                 variant="outline"
                 size="sm"
                 onClick={() => setShowImportModal(true)}
-                className="gap-1.5 text-xs h-9"
+                className="gap-1.5 text-xs h-10"
               >
                 <UploadCloud className="h-4 w-4 text-emerald-600" />
                 <span>Import Contacts</span>
@@ -603,10 +603,10 @@ export function CustomersView({ userRole }: { userRole?: string }) {
 
           {!isStaffOnly && (
             <Button
-              size="touch"
+              size="default"
               variant="default"
               onClick={openAddModal}
-              className="gap-2 shadow-sm"
+              className="gap-2 h-10 shadow-sm"
             >
               <UserPlus className="h-4 w-4" />
               <span>Add Customer</span>
@@ -672,7 +672,80 @@ export function CustomersView({ userRole }: { userRole?: string }) {
               </p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <>
+              {/* Mobile Card View */}
+              <div className="md:hidden divide-y divide-border/60">
+                {customers.map((c) => (
+                  <div
+                    key={`mob-${c.id}`}
+                    className="p-4 space-y-2.5 cursor-pointer hover:bg-muted/20 transition-colors"
+                    onClick={() => openCustomerProfile(c.id)}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <p className="font-semibold text-sm text-foreground">{c.name}</p>
+                          {c.status === "VIP" && (
+                            <span className="text-[10px] font-bold text-salon-gold bg-salon-dark px-1.5 py-0.5 rounded">
+                              VIP
+                            </span>
+                          )}
+                        </div>
+                        <p className="font-mono text-xs text-muted-foreground mt-0.5">
+                          +91 {c.phone}
+                        </p>
+                      </div>
+                      <div className="shrink-0">{getStatusBadge(c.status)}</div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div>{getWhatsappConsentBadge(c.whatsappConsent)}</div>
+                      <div className="text-muted-foreground">
+                        <span className="font-semibold text-foreground">{c.totalVisits}</span> visits •{" "}
+                        <span className="font-semibold text-foreground">{formatCurrency(c.totalSpend)}</span>
+                      </div>
+                    </div>
+
+                    <div
+                      className="flex items-center justify-between gap-2 pt-1"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <span className="text-[11px] text-muted-foreground">
+                        Last visit: {c.lastVisitAt ? formatDate(c.lastVisitAt) : "Never"}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-9 px-3 text-xs text-primary"
+                          onClick={() => openCustomerProfile(c.id)}
+                        >
+                          <span>Profile</span>
+                          <ChevronRight className="h-3.5 w-3.5 ml-1" />
+                        </Button>
+                        {!isStaffOnly && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="h-9 w-9 p-0 text-muted-foreground hover:text-foreground"
+                            onClick={() => openEditModal(c)}
+                            aria-label={`Edit ${c.name}`}
+                          >
+                            <Edit2 className="h-4 w-4" />
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div
+                tabIndex={0}
+                role="region"
+                aria-label="Customer directory table"
+                className="hidden md:block overflow-x-auto"
+              >
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="border-b border-border/80 bg-muted/30 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
@@ -741,7 +814,7 @@ export function CustomersView({ userRole }: { userRole?: string }) {
                           <Button
                             variant="ghost"
                             size="sm"
-                            className="h-8 px-2.5 text-xs text-primary"
+                            className="h-9 px-2.5 text-xs text-primary"
                             onClick={() => openCustomerProfile(c.id)}
                           >
                             <span>Profile</span>
@@ -752,9 +825,10 @@ export function CustomersView({ userRole }: { userRole?: string }) {
                             <Button
                               variant="ghost"
                               size="sm"
-                              className="h-8 w-8 p-0 text-muted-foreground hover:text-foreground"
+                              className="h-9 w-9 p-0 text-muted-foreground hover:text-foreground"
                               onClick={() => openEditModal(c)}
                               title="Edit Customer"
+                              aria-label={`Edit ${c.name}`}
                             >
                               <Edit2 className="h-3.5 w-3.5" />
                             </Button>
@@ -766,6 +840,7 @@ export function CustomersView({ userRole }: { userRole?: string }) {
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </CardContent>
       </Card>
@@ -921,7 +996,7 @@ export function CustomersView({ userRole }: { userRole?: string }) {
                             size="sm"
                             variant="outline"
                             onClick={openConsentModal}
-                            className="h-8 px-3 text-xs gap-1.5"
+                            className="h-9 px-3 text-xs gap-1.5"
                           >
                             <ShieldCheck className="h-3.5 w-3.5" />
                             <span>Manage Consent</span>
@@ -1316,29 +1391,30 @@ export function CustomersView({ userRole }: { userRole?: string }) {
       {/* Modal: Add Customer */}
       {showAddModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in-50">
-          <div className="w-full max-w-lg rounded-2xl border border-border bg-card p-6 shadow-2xl space-y-4 max-h-[90dvh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-border/80 pb-3">
+          <div className="w-full max-w-lg rounded-2xl border border-border bg-card shadow-2xl max-h-[90dvh] flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between border-b border-border/80 px-5 sm:px-6 py-4 bg-card shrink-0">
               <div className="flex items-center gap-2">
                 <UserPlus className="h-5 w-5 text-primary" />
                 <h3 className="text-lg font-bold">Add New Customer</h3>
               </div>
               <button
                 type="button"
+                aria-label="Close add customer dialog"
                 onClick={() => setShowAddModal(false)}
-                className="text-muted-foreground hover:text-foreground"
+                className="h-9 w-9 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            {formError && (
-              <div className="flex items-center gap-2 rounded-lg bg-destructive/10 p-3 text-xs text-destructive border border-destructive/20">
-                <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>{formError}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleCreateCustomer} className="space-y-4">
+            <form onSubmit={handleCreateCustomer} className="flex flex-col flex-1 min-h-0">
+              <div className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1">
+                {formError && (
+                  <div className="flex items-center gap-2 rounded-lg bg-destructive/10 p-3 text-xs text-destructive border border-destructive/20">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>{formError}</span>
+                  </div>
+                )}
               <Input
                 label="Full Name"
                 required
@@ -1365,7 +1441,7 @@ export function CustomersView({ userRole }: { userRole?: string }) {
                 onChange={(e) => setFormEmail(e.target.value)}
               />
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label htmlFor={addGenderSelectId} className="block text-sm font-medium mb-1.5">
                     Gender
@@ -1438,8 +1514,9 @@ export function CustomersView({ userRole }: { userRole?: string }) {
                   className="w-full rounded-lg border border-input bg-card p-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
                 />
               </div>
+              </div>
 
-              <div className="flex items-center justify-end gap-3 pt-3 border-t border-border/80">
+              <div className="flex items-center justify-end gap-3 px-5 sm:px-6 py-4 border-t border-border/80 bg-card shrink-0">
                 <Button
                   type="button"
                   variant="outline"
@@ -1459,29 +1536,30 @@ export function CustomersView({ userRole }: { userRole?: string }) {
       {/* Modal: Edit Customer */}
       {showEditModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in-50">
-          <div className="w-full max-w-lg rounded-2xl border border-border bg-card p-6 shadow-2xl space-y-4 max-h-[90dvh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-border/80 pb-3">
+          <div className="w-full max-w-lg rounded-2xl border border-border bg-card shadow-2xl max-h-[90dvh] flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between border-b border-border/80 px-5 sm:px-6 py-4 bg-card shrink-0">
               <div className="flex items-center gap-2">
                 <Edit2 className="h-5 w-5 text-primary" />
                 <h3 className="text-lg font-bold">Edit Customer Details</h3>
               </div>
               <button
                 type="button"
+                aria-label="Close edit customer dialog"
                 onClick={() => setShowEditModal(false)}
-                className="text-muted-foreground hover:text-foreground"
+                className="h-9 w-9 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            {formError && (
-              <div className="flex items-center gap-2 rounded-lg bg-destructive/10 p-3 text-xs text-destructive border border-destructive/20">
-                <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>{formError}</span>
-              </div>
-            )}
-
-            <form onSubmit={handleUpdateCustomer} className="space-y-4">
+            <form onSubmit={handleUpdateCustomer} className="flex flex-col flex-1 min-h-0">
+              <div className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1">
+                {formError && (
+                  <div className="flex items-center gap-2 rounded-lg bg-destructive/10 p-3 text-xs text-destructive border border-destructive/20">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>{formError}</span>
+                  </div>
+                )}
               <Input
                 label="Full Name"
                 required
@@ -1504,7 +1582,7 @@ export function CustomersView({ userRole }: { userRole?: string }) {
                 onChange={(e) => setFormEmail(e.target.value)}
               />
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label htmlFor={editGenderSelectId} className="block text-sm font-medium mb-1.5">
                     Gender
@@ -1569,8 +1647,9 @@ export function CustomersView({ userRole }: { userRole?: string }) {
                   className="w-full rounded-lg border border-input bg-card p-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
                 />
               </div>
+              </div>
 
-              <div className="flex items-center justify-end gap-3 pt-3 border-t border-border/80">
+              <div className="flex items-center justify-end gap-3 px-5 sm:px-6 py-4 border-t border-border/80 bg-card shrink-0">
                 <Button
                   type="button"
                   variant="outline"

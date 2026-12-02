@@ -363,9 +363,9 @@ export function RetentionView() {
                 <CardContent className="p-5">
                   <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
                     {/* Left details */}
-                    <div className="flex items-start gap-3.5 min-w-[280px]">
+                    <div className="flex items-start gap-3.5 min-w-0 flex-1">
                       <div
-                        className={`p-2.5 rounded-lg border ${
+                        className={`p-2.5 rounded-lg border shrink-0 ${
                           rule.isActive
                             ? "bg-primary/5 border-primary/20 text-primary"
                             : "bg-muted border-border text-muted-foreground"
@@ -373,7 +373,7 @@ export function RetentionView() {
                       >
                         {getRuleIcon(rule.type)}
                       </div>
-                      <div>
+                      <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <h3 className="font-semibold text-base text-foreground">
                             {rule.name}
@@ -444,12 +444,12 @@ export function RetentionView() {
                     </div>
 
                     {/* Right action controls */}
-                    <div className="flex items-center gap-2 self-end lg:self-center flex-wrap">
+                    <div className="flex items-center gap-2 self-stretch sm:self-end lg:self-center flex-wrap">
                       <Button
                         size="sm"
                         variant={rule.isActive ? "outline" : "default"}
                         onClick={() => handleToggleActive(rule)}
-                        className="text-xs h-8 gap-1.5"
+                        className="text-xs h-9 gap-1.5"
                       >
                         <Power className="w-3.5 h-3.5" />
                         {rule.isActive ? "Disable" : "Enable"}
@@ -460,7 +460,7 @@ export function RetentionView() {
                         variant="secondary"
                         onClick={() => handleManualTrigger(rule)}
                         disabled={triggeringRuleId === rule._id}
-                        className="text-xs h-8 gap-1.5"
+                        className="text-xs h-9 gap-1.5"
                       >
                         <Play
                           className={`w-3.5 h-3.5 ${
@@ -474,7 +474,7 @@ export function RetentionView() {
                         size="sm"
                         variant="ghost"
                         onClick={() => setSelectedRuleForHistory(rule)}
-                        className="text-xs h-8 gap-1 text-muted-foreground hover:text-foreground"
+                        className="text-xs h-9 gap-1 text-muted-foreground hover:text-foreground"
                       >
                         <History className="w-3.5 h-3.5" />
                         History
@@ -483,14 +483,15 @@ export function RetentionView() {
                       <Button
                         size="sm"
                         variant="ghost"
+                        aria-label={`Configure ${rule.name}`}
                         onClick={() => {
                           setEditingRule(rule);
                           setEditCooldown(rule.cooldownDays);
                           setEditTime(rule.executionTimeIST || "09:30");
                         }}
-                        className="text-xs h-8 px-2 text-muted-foreground hover:text-foreground"
+                        className="text-xs h-9 w-9 p-0 text-muted-foreground hover:text-foreground"
                       >
-                        <Settings className="w-3.5 h-3.5" />
+                        <Settings className="w-4 h-4" />
                       </Button>
                     </div>
                   </div>
@@ -588,8 +589,8 @@ export function RetentionView() {
       {/* Edit Rule Settings Modal */}
       {editingRule && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <Card className="w-full max-w-md shadow-xl border-border">
-            <CardHeader className="p-4 border-b border-border flex flex-row items-center justify-between">
+          <Card className="w-full max-w-md max-h-[90dvh] flex flex-col overflow-hidden shadow-xl border-border">
+            <CardHeader className="p-4 border-b border-border flex flex-row items-center justify-between shrink-0">
               <div>
                 <CardTitle className="text-base font-bold flex items-center gap-2">
                   <Settings className="w-4 h-4 text-primary" />

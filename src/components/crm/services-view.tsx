@@ -311,13 +311,18 @@ export function ServicesView({ userRole }: { userRole?: string }) {
       )}
 
       {/* Categories Filter Pills */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
+      <div
+        tabIndex={0}
+        role="region"
+        aria-label="Filter services by category"
+        className="flex items-center gap-2 overflow-x-auto pb-2"
+      >
         {categories.map((c) => (
           <button
             key={c.value}
             type="button"
             onClick={() => setSelectedCategory(c.value)}
-            className={`whitespace-nowrap px-4 py-2 rounded-full text-xs font-semibold transition-all ${
+            className={`shrink-0 min-h-[38px] whitespace-nowrap px-4 py-2 rounded-full text-xs font-semibold transition-all ${
               selectedCategory === c.value
                 ? "bg-primary text-primary-foreground shadow-sm"
                 : "bg-card border border-border/80 text-muted-foreground hover:bg-muted"
@@ -343,7 +348,7 @@ export function ServicesView({ userRole }: { userRole?: string }) {
           </p>
         </Card>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 md:gap-5">
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 md:gap-5">
           {filteredServices.map((service) => (
             <Card
               key={service.id}
@@ -366,20 +371,20 @@ export function ServicesView({ userRole }: { userRole?: string }) {
                     )}
                   </div>
                   {isOwner && (
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
                         onClick={() => openEditServiceModal(service)}
-                        className="p-1.5 rounded-lg border border-border text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+                        className="h-9 w-9 flex items-center justify-center rounded-lg border border-border text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
                         title={`Edit ${service.name}`}
                         aria-label={`Edit ${service.name}`}
                       >
-                        <Edit2 className="h-3.5 w-3.5" />
+                        <Edit2 className="h-4 w-4" />
                       </button>
                       <button
                         type="button"
                         onClick={() => handleToggleActive(service.id, service.isActive)}
-                        className={`p-1.5 rounded-lg border transition-colors ${
+                        className={`h-9 w-9 flex items-center justify-center rounded-lg border transition-colors ${
                           service.isActive
                             ? "border-emerald-300 text-emerald-700 bg-emerald-50 hover:bg-emerald-100"
                             : "border-border text-muted-foreground hover:bg-muted"
@@ -391,7 +396,7 @@ export function ServicesView({ userRole }: { userRole?: string }) {
                             : `Activate ${service.name}`
                         }
                       >
-                        <Power className="h-3.5 w-3.5" />
+                        <Power className="h-4 w-4" />
                       </button>
                     </div>
                   )}
@@ -430,30 +435,32 @@ export function ServicesView({ userRole }: { userRole?: string }) {
       {/* Modal: Add Service */}
       {showAddModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in-50">
-          <div className="w-full max-w-lg rounded-2xl border border-border bg-card p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-border/80 pb-3">
+          <div className="w-full max-w-lg rounded-2xl border border-border bg-card shadow-2xl max-h-[90dvh] flex flex-col overflow-hidden">
+            <div className="flex items-center justify-between border-b border-border/80 px-5 sm:px-6 py-4 bg-card shrink-0">
               <div className="flex items-center gap-2">
                 <Sparkles className="h-5 w-5 text-primary" />
                 <h3 className="text-lg font-bold">Add New Service</h3>
               </div>
               <button
                 type="button"
+                aria-label="Close add service dialog"
                 onClick={() => setShowAddModal(false)}
-                className="text-muted-foreground hover:text-foreground"
+                className="h-9 w-9 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            {formError && (
-              <div className="flex items-center gap-2 rounded-lg bg-destructive/10 p-3 text-xs text-destructive border border-destructive/20">
-                <AlertCircle className="h-4 w-4 shrink-0" />
-                <span>{formError}</span>
-              </div>
-            )}
+            <form onSubmit={handleCreateService} className="flex flex-col flex-1 min-h-0">
+              <div className="p-5 sm:p-6 space-y-4 overflow-y-auto flex-1">
+                {formError && (
+                  <div className="flex items-center gap-2 rounded-lg bg-destructive/10 p-3 text-xs text-destructive border border-destructive/20">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    <span>{formError}</span>
+                  </div>
+                )}
 
-            <form onSubmit={handleCreateService} className="space-y-4">
-              <Input
+                <Input
                 label="Service Title"
                 required
                 placeholder="e.g. Keratin Smooth Therapy"
@@ -528,8 +535,9 @@ export function ServicesView({ userRole }: { userRole?: string }) {
                   className="w-full rounded-lg border border-input bg-card p-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary"
                 />
               </div>
+              </div>
 
-              <div className="flex items-center justify-end gap-3 pt-3 border-t border-border/80">
+              <div className="flex items-center justify-end gap-3 px-5 sm:px-6 py-4 border-t border-border/80 bg-card shrink-0">
                 <Button
                   type="button"
                   variant="outline"
