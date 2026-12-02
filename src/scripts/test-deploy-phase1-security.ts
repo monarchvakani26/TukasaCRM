@@ -10,6 +10,7 @@ import {
   LOGIN_IP_MAX_ATTEMPTS,
 } from "@/lib/rate-limit";
 import { verifyMetaWebhookSignature } from "@/lib/whatsapp/signature";
+import { validateSeedDatabaseTarget } from "@/lib/db/seed-safety";
 import {
   GET as handleWebhookGet,
   POST as handleWebhookPost,
@@ -260,6 +261,44 @@ async function runDeployPhase1SecurityTests() {
       "GET webhook with valid WHATSAPP_WEBHOOK_VERIFY_TOKEN must echo challenge"
     );
     console.log("  ✓ 2C: GET challenge requires WHATSAPP_WEBHOOK_VERIFY_TOKEN (no hardcoded fallback)\n");
+
+    // -----------------------------------------------------------------------
+    // SUITE 3: MongoDB Seed Target Safety Guards
+    // -----------------------------------------------------------------------
+    console.log("--- 3. Testing Atlas / Seed Database Safety Guards ---");
+
+    let missingDbRejected = false;
+    try {
+      validateSeedDatabaseTarget("mongodb+srv://demo:secret@cluster0.example.mongodb.net/?retryWrites=true");
+    } catch (err: any) {
+      missingDbRejected = !err.message.includes("secret");
+    }
+    assert(missingDbRejected, "Unnamed/missing Atlas DB must be rejected without leaking URI credentials");
+
+    let testDbRejected = false;
+    try {
+      validateSeedDatabaseTarget("mongodb+srv://demo:secret@cluster0.example.mongodb.net/test");
+    } catch {
+      testDbRejected = true;
+    }
+    assert(testDbRejected, "Default 'test' DB must be rejected");
+
+    let prodDbRejected = false;
+    try {
+      validateSeedDatabaseTarget("mongodb+srv://demo:secret@cluster0.example.mongodb.net/tukasa_salon_prod");
+    } catch {
+      prodDbRejected = true;
+    }
+    assert(prodDbRejected, "Remote production DB must be rejected by default");
+
+    const demoTarget = validateSeedDatabaseTarget(
+      "mongodb+srv://demo:secret@cluster0.example.mongodb.net/tukasa_salon_demo?retryWrites=true"
+    );
+    assert(
+      demoTarget.dbName === "tukasa_salon_demo" && !demoTarget.isLocalhost,
+      "Dedicated tukasa_salon_demo Atlas URI must be permitted"
+    );
+    console.log("  ✓ 3A: Seed safety blocks unnamed/'test'/production DBs while allowing tukasa_salon_demo\n");
 
     console.log("=================================================================");
     console.log(" ALL DEPLOYMENT PREP PHASE 1 SECURITY TESTS PASSED (100%)");

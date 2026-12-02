@@ -1,5 +1,6 @@
 import mongoose from "mongoose";
 import { env } from "@/config/env";
+import { inspectMongoUriTarget } from "./seed-safety";
 
 declare global {
   // eslint-disable-next-line no-var
@@ -17,7 +18,7 @@ if (!cached) {
 
 /**
  * Connect to MongoDB with safe connection reuse for Next.js App Router
- * Prevents multiple connections during hot-reloads and across serverless invocations.
+ * Prevents multiple connections during hot-reloads and across serverless/Render instances.
  */
 export async function connectToDatabase(): Promise<typeof mongoose> {
   const uri = env.MONGODB_URI;
@@ -28,6 +29,15 @@ export async function connectToDatabase(): Promise<typeof mongoose> {
     );
   }
 
+  if (process.env.NODE_ENV === "production" || uri.startsWith("mongodb+srv://")) {
+    const target = inspectMongoUriTarget(uri);
+    if (!target.dbName || target.dbName.toLowerCase() === "test") {
+      throw new Error(
+        "MONGODB_URI must specify an explicit target database name (e.g. /tukasa_salon_demo)."
+      );
+    }
+  }
+
   if (cached.conn) {
     return cached.conn;
   }
@@ -36,7 +46,8 @@ export async function connectToDatabase(): Promise<typeof mongoose> {
     const opts: mongoose.ConnectOptions = {
       bufferCommands: false,
       maxPoolSize: 10,
-      serverSelectionTimeoutMS: 5000,
+      serverSelectionTimeoutMS: 10000,
+      connectTimeoutMS: 10000,
       socketTimeoutMS: 45000,
     };
 

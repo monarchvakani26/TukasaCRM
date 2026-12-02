@@ -13,6 +13,7 @@
     "type-check": "tsc --noEmit",
     "seed:admin": "tsx src/scripts/seed-owner.ts",
     "seed:data": "tsx src/scripts/seed-sample-data.ts",
+    "seed:demo": "tsx src/scripts/seed-demo-data.ts",
     "test:concurrency": "tsx src/scripts/test-concurrency.ts",
     "test:billing": "tsx src/scripts/test-billing-milestone3.ts",
     "test:whatsapp": "tsx src/scripts/test-whatsapp-milestone4a.ts",

@@ -1,13 +1,20 @@
 import mongoose from "mongoose";
 import { Service } from "../lib/db/models/Service";
 import { Staff } from "../lib/db/models/Staff";
+import { validateSeedDatabaseTarget } from "../lib/db/seed-safety";
 
 async function seedData() {
-  const mongoUri =
-    process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/tukasa_salon_crm";
+  const target = validateSeedDatabaseTarget(process.env.MONGODB_URI, {
+    allowLocalFallback: true,
+  });
 
-  console.log("Connecting to MongoDB for sample services & staff...");
-  await mongoose.connect(mongoUri);
+  console.log(
+    `Connecting to MongoDB (${target.isLocalhost ? "localhost" : target.host}, db: ${target.dbName}) for sample services & staff...`
+  );
+  await mongoose.connect(target.uri, {
+    serverSelectionTimeoutMS: 10000,
+    connectTimeoutMS: 10000,
+  });
 
   // 1. Seed Services
   const sampleServices = [
