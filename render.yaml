@@ -3,6 +3,7 @@ services:
     name: tukasa-salon-crm-demo
     runtime: node
     plan: free
+    branch: master
     buildCommand: npm ci --include=dev && npm run build
     startCommand: npm run start
     healthCheckPath: /login
@@ -15,6 +16,8 @@ services:
         value: "true"
       - key: MONGODB_URI
         sync: false
+      # Set NEXTAUTH_URL and ALLOWED_BOOKING_ORIGINS to the generated https://<service>.onrender.com URL
+      # (If left blank on initial deploy, env validation automatically falls back to Render's RENDER_EXTERNAL_URL)
       - key: NEXTAUTH_URL
         sync: false
       - key: ALLOWED_BOOKING_ORIGINS
