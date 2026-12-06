@@ -1,12 +1,10 @@
 import mongoose from "mongoose";
 import { Service } from "../lib/db/models/Service";
 import { Staff } from "../lib/db/models/Staff";
-import { validateSeedDatabaseTarget } from "../lib/db/seed-safety";
+import { prepareSeedTargetFromEnv } from "../lib/db/seed-safety";
 
 async function seedData() {
-  const target = validateSeedDatabaseTarget(process.env.MONGODB_URI, {
-    allowLocalFallback: true,
-  });
+  const target = prepareSeedTargetFromEnv();
 
   console.log(
     `Connecting to MongoDB (${target.isLocalhost ? "localhost" : target.host}, db: ${target.dbName}) for sample services & staff...`

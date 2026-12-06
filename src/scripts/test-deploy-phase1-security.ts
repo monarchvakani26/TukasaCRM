@@ -1,4 +1,7 @@
 import crypto from "crypto";
+import fs from "fs";
+import os from "os";
+import path from "path";
 import bcrypt from "bcryptjs";
 import mongoose from "mongoose";
 import { NextRequest } from "next/server";
@@ -10,7 +13,10 @@ import {
   LOGIN_IP_MAX_ATTEMPTS,
 } from "@/lib/rate-limit";
 import { verifyMetaWebhookSignature } from "@/lib/whatsapp/signature";
-import { validateSeedDatabaseTarget } from "@/lib/db/seed-safety";
+import {
+  prepareSeedTargetFromEnv,
+  validateSeedDatabaseTarget,
+} from "@/lib/db/seed-safety";
 import {
   GET as handleWebhookGet,
   POST as handleWebhookPost,
@@ -298,7 +304,73 @@ async function runDeployPhase1SecurityTests() {
       demoTarget.dbName === "tukasa_salon_demo" && !demoTarget.isLocalhost,
       "Dedicated tukasa_salon_demo Atlas URI must be permitted"
     );
-    console.log("  ✓ 3A: Seed safety blocks unnamed/'test'/production DBs while allowing tukasa_salon_demo\n");
+    console.log("  ✓ 3A: Seed safety blocks unnamed/'test'/production DBs while allowing tukasa_salon_demo");
+
+    // 3B: Dotenv precedence (process.env > .env.local > .env), no silent localhost override
+    const prevMongoUri = process.env.MONGODB_URI;
+    const prevAdminEmail = process.env.ADMIN_EMAIL;
+    const tempEnvDir = fs.mkdtempSync(path.join(os.tmpdir(), "tukasa-seed-env-test-"));
+    try {
+      // Case 1: No .env files and no MONGODB_URI -> local dev fallback
+      delete process.env.MONGODB_URI;
+      delete process.env.ADMIN_EMAIL;
+      const localFallback = prepareSeedTargetFromEnv(tempEnvDir);
+      assert(
+        localFallback.isLocalhost && localFallback.dbName === "tukasa_salon_crm",
+        "Absence of MONGODB_URI and env files must preserve local development seed fallback"
+      );
+
+      // Case 2: .env.local overrides .env when shell MONGODB_URI is unset
+      fs.writeFileSync(
+        path.join(tempEnvDir, ".env"),
+        "MONGODB_URI=mongodb://127.0.0.1:27017/tukasa_from_dotenv\nADMIN_EMAIL=from-dotenv@tukasa.test\n",
+        "utf8"
+      );
+      fs.writeFileSync(
+        path.join(tempEnvDir, ".env.local"),
+        "# Local Atlas override\nMONGODB_URI=\"mongodb+srv://demo:secret@cluster0.example.mongodb.net/tukasa_salon_demo?retryWrites=true&w=majority\"\nADMIN_EMAIL=from-env-local@tukasa.test\n",
+        "utf8"
+      );
+      delete process.env.MONGODB_URI;
+      delete process.env.ADMIN_EMAIL;
+      const envLocalTarget = prepareSeedTargetFromEnv(tempEnvDir);
+      assert(
+        !envLocalTarget.isLocalhost &&
+          envLocalTarget.dbName === "tukasa_salon_demo" &&
+          envLocalTarget.loadedFiles.includes(".env.local") &&
+          process.env.ADMIN_EMAIL === "from-env-local@tukasa.test",
+        "Standalone seed loader must load .env.local over .env when shell env is unset"
+      );
+
+      // Case 3: Shell process.env overrides .env.local
+      process.env.MONGODB_URI = "mongodb://127.0.0.1:27017/tukasa_shell_override";
+      const shellOverrideTarget = prepareSeedTargetFromEnv(tempEnvDir);
+      assert(
+        shellOverrideTarget.isLocalhost && shellOverrideTarget.dbName === "tukasa_shell_override",
+        "Explicit shell MONGODB_URI must take precedence over .env.local"
+      );
+
+      // Case 4: Empty MONGODB_URI="" in .env.local must fail loudly instead of falling back to localhost
+      fs.writeFileSync(path.join(tempEnvDir, ".env.local"), "MONGODB_URI=\n", "utf8");
+      delete process.env.MONGODB_URI;
+      let emptyUriBlocked = false;
+      try {
+        prepareSeedTargetFromEnv(tempEnvDir);
+      } catch {
+        emptyUriBlocked = true;
+      }
+      assert(
+        emptyUriBlocked,
+        "Empty MONGODB_URI declared in .env.local must fail loudly instead of silently targeting localhost"
+      );
+      console.log("  ✓ 3B: Standalone seed env precedence (shell > .env.local > .env) & no-silent-localhost guard\n");
+    } finally {
+      if (prevMongoUri === undefined) delete process.env.MONGODB_URI;
+      else process.env.MONGODB_URI = prevMongoUri;
+      if (prevAdminEmail === undefined) delete process.env.ADMIN_EMAIL;
+      else process.env.ADMIN_EMAIL = prevAdminEmail;
+      fs.rmSync(tempEnvDir, { recursive: true, force: true });
+    }
 
     console.log("=================================================================");
     console.log(" ALL DEPLOYMENT PREP PHASE 1 SECURITY TESTS PASSED (100%)");

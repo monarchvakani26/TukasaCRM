@@ -7,7 +7,7 @@ import { Appointment, generateSlotLockTokens } from "../lib/db/models/Appointmen
 import { Invoice } from "../lib/db/models/Invoice";
 import { WhatsAppMessageLog } from "../lib/db/models/WhatsAppMessageLog";
 import { SavedAudienceSegment } from "../lib/db/models/SavedAudienceSegment";
-import { validateSeedDatabaseTarget } from "../lib/db/seed-safety";
+import { prepareSeedTargetFromEnv } from "../lib/db/seed-safety";
 
 function getTodayISTDateStr(): string {
   return new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
@@ -18,9 +18,7 @@ function buildDateTimeIST(dateStr: string, timeStr: string): Date {
 }
 
 async function seedDemoShowcaseData() {
-  const target = validateSeedDatabaseTarget(process.env.MONGODB_URI, {
-    allowLocalFallback: true,
-  });
+  const target = prepareSeedTargetFromEnv();
 
   console.log(
     `Connecting to MongoDB (${target.isLocalhost ? "localhost" : target.host}, db: ${target.dbName}) for synthetic demo showcase data...`

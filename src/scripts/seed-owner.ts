@@ -1,14 +1,12 @@
 import mongoose from "mongoose";
 import bcrypt from "bcryptjs";
 import { User } from "../lib/db/models/User";
-import { validateSeedDatabaseTarget } from "../lib/db/seed-safety";
+import { prepareSeedTargetFromEnv } from "../lib/db/seed-safety";
 
 const DEFAULT_LOCAL_PASSWORDS = new Set(["TukasaOwner2026!", "password", "12345678"]);
 
 async function seedAdmin() {
-  const target = validateSeedDatabaseTarget(process.env.MONGODB_URI, {
-    allowLocalFallback: true,
-  });
+  const target = prepareSeedTargetFromEnv();
 
   const envEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase();
   const envPassword = process.env.ADMIN_PASSWORD?.trim();
