@@ -159,7 +159,7 @@ export function DashboardView({ userRole, userName }: DashboardViewProps) {
               <span className="relative inline-flex rounded-full h-3 w-3 bg-emerald-500"></span>
             </span>
             <p className="text-sm font-semibold">
-              Live Salon Operations Console • Solan Branch
+              Live Salon Operations Console • Chembur, Mumbai
             </p>
           </div>
           <div className="flex items-center gap-2">

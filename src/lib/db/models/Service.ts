@@ -1,12 +1,26 @@
 import mongoose, { Schema, Model, Document } from "mongoose";
-import { ServiceCategory } from "@/types/models";
+import {
+  ServiceCategory,
+  ServiceItemKind,
+  WebsiteCategoryId,
+} from "@/types/models";
+
+export type { WebsiteCategoryId, ServiceItemKind };
 
 export interface IServiceDocument extends Document {
+  slug?: string;
   name: string;
   category: ServiceCategory;
+  websiteCategoryId?: WebsiteCategoryId;
+  group?: string;
+  label?: string;
   durationMinutes: number;
   bufferTimeMinutes: number;
   price: number;
+  priceFrom?: boolean;
+  signature?: boolean;
+  itemKind?: ServiceItemKind;
+  addOnCategoryIds?: WebsiteCategoryId[];
   description?: string;
   isActive: boolean;
   createdAt: Date;
@@ -15,6 +29,13 @@ export interface IServiceDocument extends Document {
 
 const ServiceSchema = new Schema<IServiceDocument>(
   {
+    slug: {
+      type: String,
+      trim: true,
+      lowercase: true,
+      unique: true,
+      sparse: true,
+    },
     name: {
       type: String,
       required: [true, "Service name is required"],
@@ -39,11 +60,25 @@ const ServiceSchema = new Schema<IServiceDocument>(
       default: "HAIRCUT",
       index: true,
     },
+    websiteCategoryId: {
+      type: String,
+      enum: ["hair", "beauty", "makeup", "nails"],
+    },
+    group: {
+      type: String,
+      trim: true,
+      maxlength: [120, "Group cannot exceed 120 characters"],
+    },
+    label: {
+      type: String,
+      trim: true,
+      maxlength: [120, "Label cannot exceed 120 characters"],
+    },
     durationMinutes: {
       type: Number,
       required: [true, "Duration is required"],
       min: [5, "Duration must be at least 5 minutes"],
-      max: [480, "Duration cannot exceed 8 hours"],
+      max: [600, "Duration cannot exceed 10 hours"],
     },
     bufferTimeMinutes: {
       type: Number,
@@ -54,6 +89,24 @@ const ServiceSchema = new Schema<IServiceDocument>(
       type: Number,
       required: [true, "Price is required"],
       min: [0, "Price cannot be negative"],
+    },
+    priceFrom: {
+      type: Boolean,
+      default: false,
+    },
+    signature: {
+      type: Boolean,
+      default: false,
+    },
+    itemKind: {
+      type: String,
+      enum: ["SERVICE", "ADDON"],
+      default: "SERVICE",
+      index: true,
+    },
+    addOnCategoryIds: {
+      type: [String],
+      default: [],
     },
     description: {
       type: String,

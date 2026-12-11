@@ -1,3 +1,5 @@
+import { siteConfig } from "@/config/site";
+
 /**
  * Pre-approved WhatsApp Business Message Templates for Tukasa Salon
  * Meta Cloud API v21.0 format
@@ -311,7 +313,7 @@ export function buildTemplatePayload(
               { type: "text", text: p.time || "Scheduled Time" },
               {
                 type: "text",
-                text: p.salonAddress || "Tukasa Salon, Solan, Himachal Pradesh",
+                text: p.salonAddress || siteConfig.contact.address,
               },
             ],
           },

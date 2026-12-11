@@ -7,6 +7,8 @@ import { Staff } from "@/lib/db/models/Staff";
 import { Invoice } from "@/lib/db/models/Invoice";
 import { requireAuthUser } from "@/lib/auth/permissions";
 import { apiSuccess, apiError } from "@/lib/api-response";
+import { resolveAppointmentSummary } from "@/lib/appointments/helpers";
+import { getKolkataDayBounds, getKolkataWeekday } from "@/lib/booking/kolkata-time";
 
 export const dynamic = "force-dynamic";
 
@@ -29,9 +31,8 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const date = searchParams.get("date") || istDateStr;
 
-    // Start and end timestamps for the requested date (for invoice collection aggregation)
-    const dayStart = new Date(`${date}T00:00:00.000Z`);
-    const dayEnd = new Date(`${date}T23:59:59.999Z`);
+    // Start and end timestamps for the requested Asia/Kolkata date (for invoice collection aggregation)
+    const { start: dayStart, end: dayEnd } = getKolkataDayBounds(date);
 
     // 1. Fetch Today's Appointments
     const [appointments, todayInvoices] = await Promise.all([
@@ -98,8 +99,7 @@ export async function GET(req: NextRequest) {
     }
 
     // 4. Count Stylists on Duty Today
-    const requestedDateObj = new Date(`${date}T00:00:00`);
-    const dayOfWeek = requestedDateObj.getDay();
+    const dayOfWeek = getKolkataWeekday(date);
 
     const activeStaff = await Staff.find({ isActive: true }).lean();
     const stylistsOnDutyCount = activeStaff.filter((s) => {
@@ -110,8 +110,8 @@ export async function GET(req: NextRequest) {
     // 5. Format appointments for UI table
     const formattedAppointments = appointments.map((apt) => {
       const customer = apt.customerId as any;
-      const service = apt.serviceId as any;
       const staff = apt.staffId as any;
+      const summary = resolveAppointmentSummary(apt);
 
       return {
         id: apt._id.toString(),
@@ -119,13 +119,13 @@ export async function GET(req: NextRequest) {
         customerId: customer?._id ? customer._id.toString() : "",
         customerName: customer?.name || "Walk-In Guest",
         customerPhone: customer?.phone || "",
-        serviceId: service?._id ? service._id.toString() : "",
-        serviceName: service?.name || "Service",
-        durationMinutes: service?.durationMinutes || 45,
+        serviceId: summary.services[0]?.serviceId || "",
+        serviceName: summary.serviceName,
+        durationMinutes: summary.durationMinutes,
         staffName: staff?.name || "Unassigned",
         time: apt.startTime,
         endTime: apt.endTime,
-        price: apt.price || service?.price || 0,
+        price: summary.totalAmount,
         status: apt.status,
         source: apt.source,
       };

@@ -12,6 +12,7 @@ import {
   scheduleServiceFollowup,
   formatKolkataDateTime,
 } from "@/lib/whatsapp/scheduler";
+import { resolveAppointmentSummary } from "@/lib/appointments/helpers";
 import { z } from "zod";
 
 const UpdateStatusSchema = z.object({
@@ -112,6 +113,10 @@ export async function PATCH(
           if (!custDoc || !custDoc.phone) return;
 
           const { dateStr, timeStr } = formatKolkataDateTime(appointment.startAt);
+          const aptSummary = resolveAppointmentSummary({
+            ...appointment.toObject(),
+            serviceId: serviceDoc || appointment.serviceId,
+          });
 
           sendWhatsAppTemplateMessage({
             recipientPhone: custDoc.phone,
@@ -121,7 +126,7 @@ export async function PATCH(
             idempotencyKey: `cancel_${appointment.bookingReference}_${Date.now()}`,
             parameters: {
               customerName: custDoc.name || "Customer",
-              serviceName: serviceDoc?.name || "Salon Treatment",
+              serviceName: aptSummary.serviceName,
               date: dateStr,
               time: timeStr,
               bookingReference: appointment.bookingReference,

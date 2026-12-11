@@ -14,6 +14,7 @@
     "seed:admin": "tsx src/scripts/seed-owner.ts",
     "seed:data": "tsx src/scripts/seed-sample-data.ts",
     "seed:demo": "tsx src/scripts/seed-demo-data.ts",
+    "sync:menu": "tsx src/scripts/sync-website-menu.ts",
     "test:concurrency": "tsx src/scripts/test-concurrency.ts",
     "test:billing": "tsx src/scripts/test-billing-milestone3.ts",
     "test:whatsapp": "tsx src/scripts/test-whatsapp-milestone4a.ts",
@@ -33,6 +34,7 @@
     "test:m6:phase2": "tsx src/scripts/test-milestone6-phase2.ts",
     "test:m6:phase3": "tsx src/scripts/test-milestone6-phase3.ts",
     "test:deploy:phase1": "tsx src/scripts/test-deploy-phase1-security.ts",
+    "test:day1:public": "tsx src/scripts/test-day1-public-booking.ts",
     "postinstall": "node src/scripts/fix-react-pdf.cjs"
   },
   "dependencies": {

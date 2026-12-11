@@ -1497,7 +1497,7 @@ export function CustomersView({ userRole }: { userRole?: string }) {
 
               <Input
                 label="Address / Area (Optional)"
-                placeholder="e.g. Mall Road, Solan"
+                placeholder="e.g. Chembur, Mumbai"
                 value={formAddress}
                 onChange={(e) => setFormAddress(e.target.value)}
               />
@@ -1869,7 +1869,7 @@ export function CustomersView({ userRole }: { userRole?: string }) {
                           type="text"
                           required
                           maxLength={300}
-                          placeholder="e.g. Client affirmed WhatsApp offers consent at Solan billing desk"
+                          placeholder="e.g. Client affirmed WhatsApp offers consent at Chembur billing desk"
                           value={consentVerbalContext}
                           onChange={(e) => setConsentVerbalContext(e.target.value)}
                           className="w-full min-h-[48px] rounded-lg border border-input bg-card px-3.5 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-primary"

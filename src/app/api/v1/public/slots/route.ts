@@ -1,9 +1,12 @@
 import { NextRequest } from "next/server";
 import { connectToDatabase } from "@/lib/db/mongodb";
-import { Service } from "@/lib/db/models/Service";
-import { Staff } from "@/lib/db/models/Staff";
-import { Appointment } from "@/lib/db/models/Appointment";
 import { GetSlotsQuerySchema } from "@/types/api";
+import {
+  BookingHttpError,
+  computeDateAvailability,
+  findNextAvailableSlot,
+  resolveCatalogSelection,
+} from "@/lib/booking/scheduling";
 import {
   apiSuccess,
   apiError,
@@ -18,22 +21,18 @@ export async function OPTIONS(req: NextRequest) {
   return handleOptions(req);
 }
 
-// Convert "HH:MM" to total minutes from midnight
-function timeToMinutes(time: string): number {
-  const [h, m] = time.split(":").map(Number);
-  return h * 60 + m;
-}
-
-// Convert total minutes from midnight to "HH:MM"
-function minutesToTime(minutes: number): string {
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return `${h.toString().padStart(2, "0")}:${m.toString().padStart(2, "0")}`;
+function parseListParam(searchParams: URLSearchParams, key: string): string[] {
+  const repeated = searchParams.getAll(key);
+  const combined = repeated
+    .flatMap((v) => v.split(","))
+    .map((v) => v.trim())
+    .filter(Boolean);
+  return Array.from(new Set(combined)).slice(0, 8);
 }
 
 export async function GET(req: NextRequest) {
   const corsHeaders = getCorsHeaders(req);
-  const rl = await checkRateLimitAsync(req, 60, 60 * 1000);
+  const rl = await checkRateLimitAsync(req, 60, 60 * 1000, "pub_slots");
   const responseHeaders = { ...corsHeaders, ...rl.headers };
 
   if (!rl.isAllowed) {
@@ -48,10 +47,27 @@ export async function GET(req: NextRequest) {
 
   try {
     const { searchParams } = new URL(req.url);
+    const serviceIdParam = searchParams.get("serviceId") || undefined;
+    const serviceIdsParam = [
+      ...parseListParam(searchParams, "serviceIds"),
+      ...parseListParam(searchParams, "services"),
+    ];
+    const addOnIdsParam = [
+      ...parseListParam(searchParams, "addOnIds"),
+      ...parseListParam(searchParams, "addons"),
+    ];
+    const nextFlag =
+      searchParams.get("next") === "1" || searchParams.get("next") === "true";
+    const staffIdRaw = searchParams.get("staffId") || searchParams.get("stylist") || undefined;
+    const staffIdParam = staffIdRaw && staffIdRaw !== "any" ? staffIdRaw : undefined;
+
     const parsedQuery = GetSlotsQuerySchema.safeParse({
-      serviceId: searchParams.get("serviceId"),
-      date: searchParams.get("date"),
-      staffId: searchParams.get("staffId") || undefined,
+      serviceId: serviceIdParam,
+      serviceIds: serviceIdsParam.length > 0 ? serviceIdsParam : undefined,
+      addOnIds: addOnIdsParam.length > 0 ? addOnIdsParam : undefined,
+      date: searchParams.get("date") || undefined,
+      next: nextFlag,
+      staffId: staffIdParam,
     });
 
     if (!parsedQuery.success) {
@@ -64,149 +80,89 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const { serviceId, date, staffId } = parsedQuery.data;
-
-    // Validate that the requested date is not in the past
-    const requestedDate = new Date(`${date}T00:00:00`);
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    if (requestedDate < today) {
-      return apiError(
-        "Cannot book appointments for past dates",
-        "INVALID_DATE",
-        400,
-        undefined,
-        responseHeaders
-      );
-    }
+    const { serviceId, serviceIds, addOnIds, date, staffId, next } = parsedQuery.data;
 
     await connectToDatabase();
 
-    // 1. Fetch Service
-    const service = await Service.findOne({ _id: serviceId, isActive: true });
-    if (!service) {
-      return apiError(
-        "Service not found or is currently inactive",
-        "NOT_FOUND",
-        404,
-        undefined,
+    const catalog = await resolveCatalogSelection({
+      serviceId,
+      serviceIds,
+      addOnIds,
+    });
+    const serviceObjectIds = catalog.services.map((s) => s._id);
+
+    if (next) {
+      const nextSlot = await findNextAvailableSlot({
+        serviceObjectIds,
+        serviceDurationMinutes: catalog.serviceDurationMinutes,
+        bufferTimeMinutes: catalog.bufferTimeMinutes,
+        staffId,
+        fromDate: date,
+      });
+
+      return apiSuccess(
+        {
+          next: nextSlot,
+          durationMinutes: catalog.serviceDurationMinutes,
+          bufferTimeMinutes: catalog.bufferTimeMinutes,
+          totalAmount: catalog.totalAmount,
+          totalFrom: catalog.totalFrom,
+        },
+        200,
         responseHeaders
       );
     }
 
-    const totalDurationMinutes =
-      service.durationMinutes + (service.bufferTimeMinutes || 0);
-    const dayOfWeek = requestedDate.getDay(); // 0 = Sun, 1 = Mon ...
-
-    // 2. Fetch Eligible Staff
-    const staffQuery: any = { isActive: true };
-    if (staffId) {
-      staffQuery._id = staffId;
-    }
-
-    const allStaff = await Staff.find(staffQuery);
-
-    // Filter staff working on this day
-    const availableStaffToday = allStaff.filter((staff) => {
-      const schedule = staff.workingHours.find((h) => h.day === dayOfWeek);
-      return schedule && schedule.isAvailable;
+    const result = await computeDateAvailability({
+      date: date!,
+      serviceObjectIds,
+      serviceDurationMinutes: catalog.serviceDurationMinutes,
+      bufferTimeMinutes: catalog.bufferTimeMinutes,
+      staffId,
+      enforceMinNotice: true,
     });
 
-    // If salon has no staff configured yet, provide standard operating slots (10:00 to 19:00)
-    const salonOpenTime = "10:00";
-    const salonCloseTime = "19:00";
-    const openMinutes = timeToMinutes(salonOpenTime);
-    const closeMinutes = timeToMinutes(salonCloseTime);
-
-    // 3. Fetch existing appointments for the date
-    const appointmentFilter: any = {
-      date,
-      status: { $in: ["PENDING", "CONFIRMED", "IN_SERVICE"] },
-    };
-    if (staffId) {
-      appointmentFilter.staffId = staffId;
-    }
-
-    const existingAppointments = await Appointment.find(appointmentFilter)
-      .select("staffId startTime endTime")
-      .lean();
-
-    // 4. Generate candidate 30-minute intervals
-    const availableSlots: string[] = [];
-    const intervalStep = 30; // 30 mins interval
-
-    for (
-      let currentMin = openMinutes;
-      currentMin + service.durationMinutes <= closeMinutes;
-      currentMin += intervalStep
-    ) {
-      const slotStartTime = minutesToTime(currentMin);
-      const slotEndTime = minutesToTime(currentMin + totalDurationMinutes);
-      const slotStartMinutes = currentMin;
-      const slotEndMinutes = currentMin + totalDurationMinutes;
-
-      let isSlotFree = false;
-
-      if (availableStaffToday.length > 0) {
-        // Find if at least one staff member is free during this entire window
-        const freeStaff = availableStaffToday.some((staff) => {
-          const shift = staff.workingHours.find((h) => h.day === dayOfWeek);
-          if (!shift) return false;
-
-          const staffShiftStart = timeToMinutes(shift.startTime);
-          const staffShiftEnd = timeToMinutes(shift.endTime);
-
-          if (
-            slotStartMinutes < staffShiftStart ||
-            slotEndMinutes > staffShiftEnd
-          ) {
-            return false;
-          }
-
-          // Check if this staff has any overlapping appointment
-          const hasConflict = existingAppointments.some((apt) => {
-            if (apt.staffId && apt.staffId.toString() !== staff._id.toString()) {
-              return false;
-            }
-            const aptStart = timeToMinutes(apt.startTime);
-            const aptEnd = timeToMinutes(apt.endTime);
-            // Overlap check
-            return slotStartMinutes < aptEnd && slotEndMinutes > aptStart;
-          });
-
-          return !hasConflict;
-        });
-
-        isSlotFree = freeStaff;
-      } else {
-        // Fallback when staff records aren't seeded yet: check appointment conflicts directly
-        const hasConflict = existingAppointments.some((apt) => {
-          const aptStart = timeToMinutes(apt.startTime);
-          const aptEnd = timeToMinutes(apt.endTime);
-          return slotStartMinutes < aptEnd && slotEndMinutes > aptStart;
-        });
-        isSlotFree = !hasConflict;
-      }
-
-      if (isSlotFree) {
-        availableSlots.push(slotStartTime);
-      }
-    }
+    const availableSlots = result.slots
+      .filter((s) => s.available)
+      .map((s) => s.time);
 
     return apiSuccess(
       {
-        date,
-        serviceId: service._id.toString(),
-        serviceName: service.name,
-        durationMinutes: service.durationMinutes,
+        date: result.date,
+        closed: result.closed,
+        closedReason: result.closedReason || null,
+        mode: result.mode,
+        openTime: result.openTime || null,
+        closeTime: result.closeTime || null,
+        serviceId: catalog.services[0]._id.toString(),
+        serviceIds: catalog.services.map((s) => s._id.toString()),
+        serviceName: catalog.services.map((s) => s.name).join(" + "),
+        durationMinutes: catalog.serviceDurationMinutes,
+        bufferTimeMinutes: catalog.bufferTimeMinutes,
+        totalDurationMinutes: catalog.serviceDurationMinutes,
+        totalAmount: catalog.totalAmount,
+        totalFrom: catalog.totalFrom,
         availableSlots,
+        slots: result.slots.map((s) => ({
+          time: s.time,
+          startMin: s.startMin,
+          available: s.available,
+        })),
         totalAvailable: availableSlots.length,
       },
       200,
       responseHeaders
     );
   } catch (error: any) {
+    if (error instanceof BookingHttpError) {
+      return apiError(
+        error.message,
+        error.code,
+        error.status,
+        error.details,
+        responseHeaders
+      );
+    }
     console.error("Error calculating slots:", error);
     return apiError(
       "Failed to calculate appointment slots",

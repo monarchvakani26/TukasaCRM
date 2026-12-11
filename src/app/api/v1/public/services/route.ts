@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { connectToDatabase } from "@/lib/db/mongodb";
 import { Service } from "@/lib/db/models/Service";
+import { siteConfig } from "@/config/site";
 import {
   apiSuccess,
   apiError,
@@ -19,7 +20,7 @@ export async function GET(req: NextRequest) {
   const corsHeaders = getCorsHeaders(req);
 
   // Rate limit: 100 requests per minute
-  const rl = await checkRateLimitAsync(req, 100, 60 * 1000);
+  const rl = await checkRateLimitAsync(req, 100, 60 * 1000, "pub_services");
   const responseHeaders = { ...corsHeaders, ...rl.headers };
 
   if (!rl.isAllowed) {
@@ -35,26 +36,57 @@ export async function GET(req: NextRequest) {
   try {
     await connectToDatabase();
 
-    const services = await Service.find({ isActive: true })
-      .select("name category durationMinutes bufferTimeMinutes price description")
-      .sort({ category: 1, price: 1 })
+    const allItems = await Service.find({ isActive: true })
+      .select(
+        "slug name category websiteCategoryId group label durationMinutes bufferTimeMinutes price priceFrom signature description itemKind addOnCategoryIds"
+      )
+      .sort({ category: 1, price: 1, name: 1 })
       .lean();
 
-    // Map _id to id string for public API consumers
-    const formattedServices = services.map((s) => ({
-      id: s._id.toString(),
-      name: s.name,
-      category: s.category,
-      durationMinutes: s.durationMinutes,
-      bufferTimeMinutes: s.bufferTimeMinutes,
-      price: s.price,
-      description: s.description || "",
-    }));
+    const slugToId: Record<string, string> = {};
+    const formattedServices: any[] = [];
+    const formattedAddOns: any[] = [];
+
+    for (const s of allItems) {
+      const id = s._id.toString();
+      if (s.slug) {
+        slugToId[s.slug] = id;
+      }
+
+      const item = {
+        id,
+        slug: s.slug || null,
+        name: s.name,
+        category: s.category,
+        websiteCategoryId: s.websiteCategoryId || null,
+        group: s.group || null,
+        label: s.label || null,
+        durationMinutes: s.durationMinutes,
+        bufferTimeMinutes: s.bufferTimeMinutes || 0,
+        price: s.price,
+        priceFrom: Boolean(s.priceFrom),
+        signature: Boolean(s.signature),
+        description: s.description || "",
+      };
+
+      if (s.itemKind === "ADDON") {
+        formattedAddOns.push({
+          ...item,
+          addOnCategoryIds: s.addOnCategoryIds || [],
+        });
+      } else {
+        formattedServices.push(item);
+      }
+    }
 
     return apiSuccess(
       {
         services: formattedServices,
+        addOns: formattedAddOns,
         count: formattedServices.length,
+        slugToId,
+        hours: siteConfig.salonHours,
+        rules: siteConfig.bookingRules,
       },
       200,
       responseHeaders

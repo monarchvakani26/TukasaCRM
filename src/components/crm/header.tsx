@@ -50,7 +50,7 @@ export function Header({
 
         <div>
           <h1 className="text-lg md:text-xl font-bold tracking-tight text-foreground">
-            Tukasa Solan
+            Tukasa Salon
           </h1>
           <p className="text-xs text-muted-foreground hidden sm:block">
             {todayStr} • Operations Console

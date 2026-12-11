@@ -16,32 +16,33 @@ import {
   normalizePhone,
   generateBookingReference,
 } from "@/lib/utils";
+import { resolveAppointmentSummary } from "@/lib/appointments/helpers";
+import {
+  minutesToTime,
+  parseKolkataDateTime,
+  timeToMinutes,
+} from "@/lib/booking/kolkata-time";
 import { z } from "zod";
 
 export const dynamic = "force-dynamic";
 
-const CreateCrmAppointmentSchema = z.object({
-  serviceId: z.string().min(1, "Service selection is required"),
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD"),
-  startTime: z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)$/),
-  customerId: z.string().optional(),
-  customerName: z.string().optional(),
-  customerPhone: z.string().optional(),
-  staffId: z.string().optional(),
-  source: z.enum(["WALK_IN", "PHONE_BOOKING", "ONLINE_BOOKING"]).default("WALK_IN"),
-  notes: z.string().max(1000).optional(),
-});
-
-function timeToMinutes(time: string): number {
-  const [h, m] = time.split(":").map(Number);
-  return h * 60 + m;
-}
-
-function minutesToTime(minutes: number): string {
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return `${h.toString().padStart(2, "0")}:${m.toString().padStart(2, "0")}`;
-}
+const CreateCrmAppointmentSchema = z
+  .object({
+    serviceId: z.string().min(1).optional(),
+    serviceIds: z.array(z.string().min(1)).min(1).max(8).optional(),
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD"),
+    startTime: z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)$/),
+    customerId: z.string().optional(),
+    customerName: z.string().optional(),
+    customerPhone: z.string().optional(),
+    staffId: z.string().optional(),
+    source: z.enum(["WALK_IN", "PHONE_BOOKING", "ONLINE_BOOKING"]).default("WALK_IN"),
+    notes: z.string().max(1000).optional(),
+  })
+  .refine(
+    (data) => Boolean(data.serviceId?.trim() || (data.serviceIds && data.serviceIds.length > 0)),
+    { message: "Service selection is required" }
+  );
 
 export async function GET(req: NextRequest) {
   try {
@@ -74,8 +75,8 @@ export async function GET(req: NextRequest) {
 
     const formatted = appointments.map((apt) => {
       const customer = apt.customerId as any;
-      const service = apt.serviceId as any;
       const staff = apt.staffId as any;
+      const summary = resolveAppointmentSummary(apt);
 
       return {
         id: apt._id.toString(),
@@ -83,17 +84,22 @@ export async function GET(req: NextRequest) {
         customerId: customer?._id ? customer._id.toString() : "",
         customerName: customer?.name || "Walk-In Client",
         customerPhone: customer?.phone || "",
-        serviceId: service?._id ? service._id.toString() : "",
-        serviceName: service?.name || "Salon Treatment",
-        serviceCategory: service?.category || "OTHER",
-        durationMinutes: service?.durationMinutes || 45,
+        serviceId: summary.services[0]?.serviceId || "",
+        serviceName: summary.serviceName,
+        serviceNames: summary.serviceNames,
+        serviceCategory: summary.serviceCategory,
+        durationMinutes: summary.durationMinutes,
+        bufferTimeMinutes: summary.bufferTimeMinutes,
+        services: summary.services,
+        addOns: summary.addOns,
+        invoiceItems: summary.invoiceItems,
         staffId: staff?._id ? staff._id.toString() : "",
         staffName: staff?.name || "Unassigned",
         staffColor: staff?.colorCode || "#846356",
         date: apt.date,
         time: apt.startTime,
         endTime: apt.endTime,
-        price: apt.price || service?.price || 0,
+        price: summary.totalAmount,
         status: apt.status,
         source: apt.source,
         notes: apt.notes || "",
@@ -135,6 +141,7 @@ export async function POST(req: NextRequest) {
 
     const {
       serviceId,
+      serviceIds,
       date,
       startTime,
       customerId,
@@ -202,12 +209,19 @@ export async function POST(req: NextRequest) {
       resolvedCustomerId = customer._id.toString();
     }
 
-    // 2. Resolve Service
-    const service = await Service.findById(serviceId);
-    if (!service) {
+    // 2. Resolve Services
+    const requestedServiceIds =
+      serviceIds && serviceIds.length > 0 ? serviceIds : serviceId ? [serviceId] : [];
+    const resolvedServices = await Service.find({ _id: { $in: requestedServiceIds } });
+    const serviceById = new Map(resolvedServices.map((s) => [s._id.toString(), s]));
+    const orderedServices = requestedServiceIds
+      .map((id) => serviceById.get(id))
+      .filter((s): s is NonNullable<typeof s> => Boolean(s));
+
+    if (orderedServices.length === 0 || orderedServices.length !== requestedServiceIds.length) {
       return apiError("Service not found", "NOT_FOUND", 404);
     }
-    if (!service.isActive) {
+    if (orderedServices.some((s) => !s.isActive)) {
       return apiError(
         "Selected service is inactive and cannot be booked",
         "SERVICE_INACTIVE",
@@ -215,12 +229,19 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const startMin = timeToMinutes(startTime);
-    const endMin = startMin + service.durationMinutes;
-    const endTime = minutesToTime(endMin);
+    const totalServiceDuration = orderedServices.reduce((sum, s) => sum + s.durationMinutes, 0);
+    const bufferMinutes = Math.max(0, ...orderedServices.map((s) => s.bufferTimeMinutes || 0));
+    const totalPrice = orderedServices.reduce((sum, s) => sum + s.price, 0);
+    const combinedServiceName = orderedServices.map((s) => s.name).join(" + ");
 
-    const startAt = new Date(`${date}T${startTime}:00Z`);
-    const endAt = new Date(`${date}T${endTime}:00Z`);
+    const startMin = timeToMinutes(startTime);
+    const endMin = startMin + totalServiceDuration;
+    const endTime = minutesToTime(endMin);
+    const occupiedEndTime = minutesToTime(endMin + bufferMinutes);
+
+    const startAt = parseKolkataDateTime(date, startTime);
+    const endAt = parseKolkataDateTime(date, endTime);
+    const occupiedEndAt = parseKolkataDateTime(date, occupiedEndTime);
 
     // 3. Concurrency / Conflict Check if staff selected
     if (staffId) {
@@ -228,8 +249,11 @@ export async function POST(req: NextRequest) {
         staffId,
         date,
         status: { $in: ["PENDING", "CONFIRMED", "IN_SERVICE"] },
-        startAt: { $lt: endAt },
-        endAt: { $gt: startAt },
+        startAt: { $lt: occupiedEndAt },
+        $or: [
+          { occupiedEndAt: { $gt: startAt } },
+          { occupiedEndAt: { $exists: false }, endAt: { $gt: startAt } },
+        ],
       });
 
       if (conflict) {
@@ -255,23 +279,40 @@ export async function POST(req: NextRequest) {
     }
 
     const slotLocks = staffId
-      ? generateSlotLockTokens(date, staffId, startTime, endTime)
+      ? generateSlotLockTokens(date, staffId, startTime, occupiedEndTime)
       : [];
+
+    const serviceSnapshots = orderedServices.map((s) => ({
+      serviceId: s._id,
+      slug: s.slug || undefined,
+      name: s.name,
+      category: s.category,
+      durationMinutes: s.durationMinutes,
+      bufferTimeMinutes: s.bufferTimeMinutes || 0,
+      price: s.price,
+      priceFrom: Boolean(s.priceFrom),
+    }));
 
     const appointment = await Appointment.create({
       bookingReference,
       customerId: resolvedCustomerId,
-      serviceId: service._id,
+      serviceId: orderedServices[0]._id,
+      services: serviceSnapshots,
+      serviceDurationMinutes: totalServiceDuration,
+      bufferTimeMinutes: bufferMinutes,
+      totalDurationMinutes: totalServiceDuration,
+      totalAmount: totalPrice,
       staffId: staffId || undefined,
       date,
       startTime,
       endTime,
       startAt,
       endAt,
+      occupiedEndAt,
       slotLocks,
       status: "CONFIRMED",
       source,
-      price: service.price,
+      price: totalPrice,
       notes: notes?.trim() || undefined,
     });
 
@@ -296,7 +337,7 @@ export async function POST(req: NextRequest) {
           idempotencyKey: `confirm_${appointment.bookingReference}`,
           parameters: {
             customerName: custDoc.name || "Customer",
-            serviceName: service.name,
+            serviceName: combinedServiceName,
             date: dateStr,
             time: timeStr,
             staffName,

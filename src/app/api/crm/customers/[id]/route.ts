@@ -8,6 +8,7 @@ import { Invoice } from "@/lib/db/models/Invoice";
 import { requireAuthUser } from "@/lib/auth/permissions";
 import { apiSuccess, apiError } from "@/lib/api-response";
 import { normalizePhone } from "@/lib/utils";
+import { resolveAppointmentSummary } from "@/lib/appointments/helpers";
 import { z } from "zod";
 
 export const dynamic = "force-dynamic";
@@ -57,19 +58,19 @@ export async function GET(
     ]);
 
     const formattedAppointments = appointments.map((apt) => {
-      const service = apt.serviceId as any;
       const staff = apt.staffId as any;
+      const summary = resolveAppointmentSummary(apt);
 
       return {
         id: apt._id.toString(),
         reference: apt.bookingReference,
-        serviceName: service?.name || "Salon Treatment",
-        serviceCategory: service?.category || "OTHER",
+        serviceName: summary.serviceName,
+        serviceCategory: summary.serviceCategory,
         staffName: staff?.name || "Unassigned",
         date: apt.date,
         time: apt.startTime,
         endTime: apt.endTime,
-        price: apt.price || service?.price || 0,
+        price: summary.totalAmount,
         status: apt.status,
         source: apt.source,
         notes: apt.notes || "",

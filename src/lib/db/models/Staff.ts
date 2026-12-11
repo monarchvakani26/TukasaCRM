@@ -79,13 +79,13 @@ const StaffSchema = new Schema<IStaffDocument>(
     workingHours: {
       type: [WorkingHoursSchema],
       default: () => [
-        { day: 1, isAvailable: true, startTime: "10:00", endTime: "19:00" }, // Mon
-        { day: 2, isAvailable: true, startTime: "10:00", endTime: "19:00" }, // Tue
-        { day: 3, isAvailable: true, startTime: "10:00", endTime: "19:00" }, // Wed
-        { day: 4, isAvailable: true, startTime: "10:00", endTime: "19:00" }, // Thu
-        { day: 5, isAvailable: true, startTime: "10:00", endTime: "19:00" }, // Fri
-        { day: 6, isAvailable: true, startTime: "10:00", endTime: "20:00" }, // Sat
-        { day: 0, isAvailable: true, startTime: "11:00", endTime: "18:00" }, // Sun
+        { day: 0, isAvailable: true, startTime: "10:00", endTime: "19:00" }, // Sun
+        { day: 1, isAvailable: false, startTime: "10:00", endTime: "20:00" }, // Mon (Closed)
+        { day: 2, isAvailable: true, startTime: "10:00", endTime: "20:00" }, // Tue
+        { day: 3, isAvailable: true, startTime: "10:00", endTime: "20:00" }, // Wed
+        { day: 4, isAvailable: true, startTime: "10:00", endTime: "20:00" }, // Thu
+        { day: 5, isAvailable: true, startTime: "10:00", endTime: "20:00" }, // Fri
+        { day: 6, isAvailable: true, startTime: "10:00", endTime: "20:30" }, // Sat
       ],
     },
     isActive: {

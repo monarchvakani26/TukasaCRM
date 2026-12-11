@@ -1,7 +1,5 @@
 import { NextRequest } from "next/server";
 import { connectToDatabase } from "@/lib/db/mongodb";
-import { Service } from "@/lib/db/models/Service";
-import { Staff } from "@/lib/db/models/Staff";
 import { Customer } from "@/lib/db/models/Customer";
 import { Appointment, generateSlotLockTokens } from "@/lib/db/models/Appointment";
 import { CreateBookingRequestSchema } from "@/types/api";
@@ -22,27 +20,25 @@ import {
   scheduleAppointmentReminder,
   formatKolkataDateTime,
 } from "@/lib/whatsapp/scheduler";
+import {
+  BookingHttpError,
+  resolveCatalogSelection,
+  validateSlotForBooking,
+} from "@/lib/booking/scheduling";
+import {
+  generateBookingManageToken,
+  hashBookingManageToken,
+} from "@/lib/booking/public-token";
 
 export async function OPTIONS(req: NextRequest) {
   return handleOptions(req);
-}
-
-function timeToMinutes(time: string): number {
-  const [h, m] = time.split(":").map(Number);
-  return h * 60 + m;
-}
-
-function minutesToTime(minutes: number): string {
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return `${h.toString().padStart(2, "0")}:${m.toString().padStart(2, "0")}`;
 }
 
 export async function POST(req: NextRequest) {
   const corsHeaders = getCorsHeaders(req);
 
   // Rate limit: 20 bookings per 15 minutes per IP (Shared distributed MongoDB Token Bucket)
-  const rl = await checkRateLimitAsync(req, 20, 15 * 60 * 1000);
+  const rl = await checkRateLimitAsync(req, 20, 15 * 60 * 1000, "pub_bookings");
   const responseHeaders = { ...corsHeaders, ...rl.headers };
 
   if (!rl.isAllowed) {
@@ -81,6 +77,8 @@ export async function POST(req: NextRequest) {
 
     const {
       serviceId,
+      serviceIds,
+      addOnIds,
       date,
       startTime,
       customerName,
@@ -88,17 +86,16 @@ export async function POST(req: NextRequest) {
       customerEmail,
       staffId,
       notes,
+      whatsappOptIn,
+      idempotencyKey,
     } = parsed.data;
 
-    // Validate date is not in the past
-    const requestedDate = new Date(`${date}T00:00:00`);
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-
-    if (requestedDate < today) {
+    // 2. Strict Indian 10-digit mobile number check
+    const normalizedPhone = normalizePhone(customerPhone);
+    if (!/^[6-9]\d{9}$/.test(normalizedPhone)) {
       return apiError(
-        "Cannot book appointments for past dates",
-        "INVALID_DATE",
+        "Please enter a valid 10-digit Indian mobile number",
+        "INVALID_PHONE",
         400,
         undefined,
         responseHeaders
@@ -107,95 +104,237 @@ export async function POST(req: NextRequest) {
 
     await connectToDatabase();
 
-    // 2. Validate Service
-    const service = await Service.findOne({ _id: serviceId, isActive: true });
-    if (!service) {
+    // 3. Idempotency protection: prevent duplicate bookings on retries / double-clicks
+    if (idempotencyKey) {
+      const existingByIdem = await Appointment.findOne({ idempotencyKey }).lean();
+      if (existingByIdem) {
+        return apiError(
+          "This booking request was already submitted.",
+          "DUPLICATE_BOOKING",
+          409,
+          {
+            bookingReference: existingByIdem.bookingReference,
+            status: existingByIdem.status,
+          },
+          responseHeaders
+        );
+      }
+    }
+
+    // 4. Authoritative service & add-on resolution (ObjectIds and website slugs)
+    const catalog = await resolveCatalogSelection({
+      serviceId,
+      serviceIds,
+      addOnIds,
+    });
+    const serviceObjectIds = catalog.services.map((s) => s._id);
+
+    // 5. Availability, timezone (+05:30 IST), buffer, working-hours & staff/capacity validation
+    const slotValidation = await validateSlotForBooking({
+      date,
+      startTime,
+      serviceObjectIds,
+      serviceDurationMinutes: catalog.serviceDurationMinutes,
+      bufferTimeMinutes: catalog.bufferTimeMinutes,
+      staffId,
+      enforceMinNotice: true,
+    });
+
+    // 6. Generate collision-resistant booking reference & secret management token
+    let bookingReference = generateBookingReference();
+    for (let attempts = 0; attempts < 5; attempts++) {
+      const exists = await Appointment.findOne({ bookingReference }).select("_id").lean();
+      if (!exists) break;
+      bookingReference = generateBookingReference();
+    }
+
+    const manageToken = generateBookingManageToken();
+    const publicTokenHash = hashBookingManageToken(manageToken);
+
+    // 7. Customer Record Resolution (Safe against concurrent creation & strict consent rules)
+    let customer = await Customer.findOne({ phone: normalizedPhone });
+    const hasExplicitOptIn = whatsappOptIn === true;
+
+    if (!customer) {
+      try {
+        const customerPayload: any = {
+          name: customerName.trim(),
+          phone: normalizedPhone,
+          email: customerEmail?.trim() || undefined,
+          tags: ["Online Booking"],
+          whatsappConsent: hasExplicitOptIn ? "CONSENTED" : "PENDING",
+          whatsappConsentSource: "WEB_BOOKING",
+          whatsappConsentUpdatedAt: new Date(),
+          totalVisits: 0,
+          totalSpend: 0,
+        };
+
+        if (hasExplicitOptIn) {
+          customerPayload.consentEvidence = {
+            evidenceType: "DIGITAL_CHECKBOX",
+            referenceId: bookingReference,
+            notes: "Customer opted into WhatsApp communications during online booking",
+            recordedBy: "WEB_BOOKING_PUBLIC",
+            recordedAt: new Date(),
+          };
+          customerPayload.consentAuditLog = [
+            {
+              previousStatus: "PENDING",
+              newStatus: "CONSENTED",
+              source: "WEB_BOOKING",
+              evidenceType: "DIGITAL_CHECKBOX",
+              referenceId: bookingReference,
+              notes: "Customer opted into WhatsApp communications during online booking",
+              performedBy: "WEB_BOOKING_PUBLIC",
+              performedByName: "Public Booking Form",
+              timestamp: new Date(),
+            },
+          ];
+        }
+
+        customer = await Customer.create(customerPayload);
+      } catch (custErr: any) {
+        if (custErr?.code === 11000) {
+          customer = await Customer.findOne({ phone: normalizedPhone });
+        } else {
+          throw custErr;
+        }
+      }
+    } else {
+      let modified = false;
+      if (customerEmail && !customer.email) {
+        customer.email = customerEmail.trim();
+        modified = true;
+      }
+
+      // Only upgrade PENDING -> CONSENTED when customer explicitly checks opt-in on the form.
+      // Never override OPTED_OUT and never infer consent from existing customers.
+      if (hasExplicitOptIn && customer.whatsappConsent === "PENDING") {
+        customer.whatsappConsent = "CONSENTED";
+        customer.whatsappConsentSource = "WEB_BOOKING";
+        customer.whatsappConsentUpdatedAt = new Date();
+        customer.consentEvidence = {
+          evidenceType: "DIGITAL_CHECKBOX",
+          referenceId: bookingReference,
+          notes: "Customer opted into WhatsApp communications during online booking",
+          recordedBy: "WEB_BOOKING_PUBLIC",
+          recordedAt: new Date(),
+        };
+        customer.consentAuditLog = customer.consentAuditLog || [];
+        customer.consentAuditLog.push({
+          previousStatus: "PENDING",
+          newStatus: "CONSENTED",
+          source: "WEB_BOOKING",
+          evidenceType: "DIGITAL_CHECKBOX",
+          referenceId: bookingReference,
+          notes: "Customer opted into WhatsApp communications during online booking",
+          performedBy: "WEB_BOOKING_PUBLIC",
+          performedByName: "Public Booking Form",
+          timestamp: new Date(),
+        });
+        modified = true;
+      }
+
+      if (modified) {
+        await customer.save();
+      }
+    }
+
+    if (!customer) {
       return apiError(
-        "Selected service does not exist or is inactive",
-        "SERVICE_NOT_FOUND",
-        404,
+        "Failed to resolve customer record",
+        "SERVER_ERROR",
+        500,
         undefined,
         responseHeaders
       );
     }
 
-    const totalDuration =
-      service.durationMinutes + (service.bufferTimeMinutes || 0);
-    const startMin = timeToMinutes(startTime);
-    const endMin = startMin + service.durationMinutes;
-    const endTime = minutesToTime(endMin);
+    // 8. Atomic Creation across eligible staff / capacity lanes (slotLocks includes buffer time)
+    const serviceSnapshots = catalog.services.map((s) => ({
+      serviceId: s._id,
+      slug: s.slug || undefined,
+      name: s.name,
+      category: s.category,
+      durationMinutes: s.durationMinutes,
+      bufferTimeMinutes: s.bufferTimeMinutes || 0,
+      price: s.price,
+      priceFrom: Boolean(s.priceFrom),
+    }));
 
-    // Compute exact ISO UTC timestamps for conflict checking
-    const startAt = new Date(`${date}T${startTime}:00Z`);
-    const endAt = new Date(`${date}T${endTime}:00Z`);
+    const addOnSnapshots = catalog.addOns.map((a) => ({
+      serviceId: a._id,
+      slug: a.slug || undefined,
+      name: a.name,
+      durationMinutes: a.durationMinutes,
+      price: a.price,
+    }));
 
-    // 3. Resolve Staff Assignment
-    let assignedStaffId = staffId;
+    let newAppointment: any = null;
     let assignedStaffName = "Salon Specialist";
 
-    if (staffId) {
-      const staffMember = await Staff.findOne({ _id: staffId, isActive: true });
-      if (!staffMember) {
-        return apiError(
-          "Selected staff member was not found",
-          "STAFF_NOT_FOUND",
-          404,
-          undefined,
-          responseHeaders
-        );
-      }
-      assignedStaffName = staffMember.name;
-    } else {
-      // Find an available active staff member who is free during this slot
-      const dayOfWeek = requestedDate.getDay();
-      const allStaff = await Staff.find({ isActive: true });
-      const eligibleStaff = allStaff.filter((s) => {
-        const schedule = s.workingHours.find((h) => h.day === dayOfWeek);
-        return schedule && schedule.isAvailable;
-      });
+    for (const candidate of slotValidation.candidates) {
+      const slotLocks = generateSlotLockTokens(
+        date,
+        candidate.resourceKey,
+        startTime,
+        slotValidation.occupiedEndTime
+      );
 
-      // Find which eligible staff member has no overlapping booking
-      for (const staff of eligibleStaff) {
-        const conflict = await Appointment.findOne({
-          staffId: staff._id,
+      try {
+        newAppointment = await Appointment.create({
+          bookingReference,
+          customerId: customer._id,
+          serviceId: catalog.services[0]._id,
+          services: serviceSnapshots,
+          addOns: addOnSnapshots.length > 0 ? addOnSnapshots : undefined,
+          serviceDurationMinutes: catalog.serviceDurationMinutes,
+          bufferTimeMinutes: catalog.bufferTimeMinutes,
+          totalDurationMinutes: catalog.serviceDurationMinutes,
+          totalAmount: catalog.totalAmount,
+          staffId: candidate.staffId || undefined,
           date,
-          status: { $in: ["PENDING", "CONFIRMED", "IN_SERVICE"] },
-          $or: [
-            {
-              startAt: { $lt: endAt },
-              endAt: { $gt: startAt },
-            },
-          ],
+          startTime,
+          endTime: slotValidation.endTime,
+          startAt: slotValidation.startAt,
+          endAt: slotValidation.endAt,
+          occupiedEndAt: slotValidation.occupiedEndAt,
+          slotLocks,
+          status: "CONFIRMED",
+          source: "ONLINE_BOOKING",
+          price: catalog.totalAmount,
+          notes: notes?.trim() || undefined,
+          ...(idempotencyKey ? { idempotencyKey } : {}),
+          publicTokenHash,
+          ...(typeof whatsappOptIn === "boolean" ? { whatsappOptIn } : {}),
         });
-
-        if (!conflict) {
-          assignedStaffId = staff._id.toString();
-          assignedStaffName = staff.name;
-          break;
+        assignedStaffName = candidate.staffName;
+        break;
+      } catch (err: any) {
+        if (err?.code === 11000) {
+          if (idempotencyKey && err.message?.includes("idempotencyKey")) {
+            const existingByIdem = await Appointment.findOne({ idempotencyKey }).lean();
+            if (existingByIdem) {
+              return apiError(
+                "This booking request was already submitted.",
+                "DUPLICATE_BOOKING",
+                409,
+                {
+                  bookingReference: existingByIdem.bookingReference,
+                  status: existingByIdem.status,
+                },
+                responseHeaders
+              );
+            }
+          }
+          // Retry next free candidate if this slot/capacity lane raced
+          continue;
         }
+        throw err;
       }
     }
 
-    // 4. Concurrency & Overlap Conflict Protection
-    // Concurrency safety check: Ensure no overlapping appointment exists for assigned staff
-    const conflictQuery: any = {
-      date,
-      status: { $in: ["PENDING", "CONFIRMED", "IN_SERVICE"] },
-      $or: [
-        {
-          startAt: { $lt: endAt },
-          endAt: { $gt: startAt },
-        },
-      ],
-    };
-
-    if (assignedStaffId) {
-      conflictQuery.staffId = assignedStaffId;
-    }
-
-    const existingConflict = await Appointment.findOne(conflictQuery);
-
-    if (existingConflict) {
+    if (!newAppointment) {
       return apiError(
         "The requested time slot has just been reserved by another client. Please select another slot.",
         "SLOT_ALREADY_BOOKED",
@@ -208,65 +347,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // 5. Customer Record Resolution (Find or Create)
-    const normalizedPhone = normalizePhone(customerPhone);
-    let customer = await Customer.findOne({ phone: normalizedPhone });
+    // 9. Non-blocking simulated WhatsApp confirmation & reminder scheduling
+    const combinedServiceNames = [
+      ...serviceSnapshots.map((s) => s.name),
+      ...addOnSnapshots.map((a) => a.name),
+    ].join(" + ");
 
-    if (!customer) {
-      customer = await Customer.create({
-        name: customerName.trim(),
-        phone: normalizedPhone,
-        email: customerEmail?.trim() || undefined,
-        tags: ["Online Booking"],
-        totalVisits: 0,
-        totalSpend: 0,
-      });
-    } else {
-      // Update email if provided
-      if (customerEmail && !customer.email) {
-        customer.email = customerEmail.trim();
-        await customer.save();
-      }
-    }
-
-    // 6. Generate Unique Collision-Resistant Public Reference
-    let bookingReference = generateBookingReference();
-    let isUnique = false;
-    let attempts = 0;
-
-    while (!isUnique && attempts < 5) {
-      const exists = await Appointment.findOne({ bookingReference });
-      if (!exists) {
-        isUnique = true;
-      } else {
-        bookingReference = generateBookingReference();
-        attempts++;
-      }
-    }
-
-    // 7. Atomic Creation with Discrete Slot Locks
-    const slotLocks = assignedStaffId
-      ? generateSlotLockTokens(date, assignedStaffId, startTime, endTime)
-      : [];
-
-    const newAppointment = await Appointment.create({
-      bookingReference,
-      customerId: customer._id,
-      serviceId: service._id,
-      staffId: assignedStaffId || undefined,
-      date,
-      startTime,
-      endTime,
-      startAt,
-      endAt,
-      slotLocks,
-      status: "CONFIRMED",
-      source: "ONLINE_BOOKING",
-      price: service.price,
-      notes: notes?.trim() || undefined,
-    });
-
-    // 8. Non-blocking WhatsApp booking confirmation & 24h reminder scheduling
     const { dateStr, timeStr } = formatKolkataDateTime(newAppointment.startAt);
     sendWhatsAppTemplateMessage({
       recipientPhone: customer.phone,
@@ -276,7 +362,7 @@ export async function POST(req: NextRequest) {
       idempotencyKey: `confirm_${newAppointment.bookingReference}`,
       parameters: {
         customerName: customer.name || "Customer",
-        serviceName: service.name,
+        serviceName: combinedServiceNames,
         date: dateStr,
         time: timeStr,
         staffName: assignedStaffName,
@@ -297,17 +383,38 @@ export async function POST(req: NextRequest) {
       console.error("Non-blocking reminder schedule error:", err)
     );
 
-    // 9. Safe Public Response (No PII Leakage)
-    // Only return safe reference, service summary, and masked/clean confirmation
+    // 10. Safe Public Response with raw manageToken returned ONLY at creation
+    const primaryService = catalog.services[0];
     const confirmationData = {
       bookingReference: newAppointment.bookingReference,
+      manageToken,
       status: newAppointment.status,
       service: {
-        id: service._id.toString(),
-        name: service.name,
-        durationMinutes: service.durationMinutes,
-        price: service.price,
+        id: primaryService._id.toString(),
+        slug: primaryService.slug || null,
+        name: combinedServiceNames,
+        durationMinutes: catalog.serviceDurationMinutes,
+        price: catalog.totalAmount,
       },
+      services: serviceSnapshots.map((s) => ({
+        id: s.serviceId.toString(),
+        slug: s.slug || null,
+        name: s.name,
+        durationMinutes: s.durationMinutes,
+        price: s.price,
+        priceFrom: Boolean(s.priceFrom),
+      })),
+      addOns: addOnSnapshots.map((a) => ({
+        id: a.serviceId?.toString() || null,
+        slug: a.slug || null,
+        name: a.name,
+        durationMinutes: a.durationMinutes,
+        price: a.price,
+      })),
+      durationMinutes: catalog.serviceDurationMinutes,
+      bufferTimeMinutes: catalog.bufferTimeMinutes,
+      totalAmount: catalog.totalAmount,
+      totalFrom: catalog.totalFrom,
       staffName: assignedStaffName,
       date: newAppointment.date,
       startTime: newAppointment.startTime,
@@ -318,21 +425,23 @@ export async function POST(req: NextRequest) {
         "Please arrive 10 minutes prior to your scheduled time at Tukasa Salon.",
     };
 
-    return apiSuccess(
-      confirmationData,
-      201,
-      responseHeaders
-    );
+    return apiSuccess(confirmationData, 201, responseHeaders);
   } catch (error: any) {
+    if (error instanceof BookingHttpError) {
+      return apiError(
+        error.message,
+        error.code,
+        error.status,
+        error.details,
+        responseHeaders
+      );
+    }
+
     console.error("Error creating public appointment:", error);
 
-    // Check for MongoDB unique constraint violation (slotLocks or bookingReference)
     if (error.code === 11000) {
-      const isSlotConflict = error.message?.includes("slotLocks");
       return apiError(
-        isSlotConflict
-          ? "The requested time slot has just been reserved by another client. Please pick another available slot."
-          : "A booking collision occurred. Please retry with your selected slot.",
+        "The requested time slot has just been reserved by another client. Please pick another available slot.",
         "SLOT_ALREADY_BOOKED",
         409,
         undefined,
@@ -349,4 +458,3 @@ export async function POST(req: NextRequest) {
     );
   }
 }
-

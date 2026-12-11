@@ -2,6 +2,7 @@ import { NextRequest } from "next/server";
 import { requireAuthUser } from "@/lib/auth/permissions";
 import { sendWhatsAppTemplateMessage } from "@/lib/whatsapp/client";
 import { apiSuccess, apiError, checkRateLimitAsync } from "@/lib/api-response";
+import { siteConfig } from "@/config/site";
 import { z } from "zod";
 
 export const dynamic = "force-dynamic";
@@ -69,7 +70,7 @@ export async function POST(req: NextRequest) {
         serviceName: "Tukasa Radiant Facial",
         date: "Tomorrow",
         time: "02:00 PM",
-        salonAddress: "Tukasa Salon, The Mall, Solan, HP",
+        salonAddress: siteConfig.contact.address,
       };
     } else if (templateName === "invoice_receipt") {
       sampleParams = {

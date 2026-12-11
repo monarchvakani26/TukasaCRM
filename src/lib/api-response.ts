@@ -69,10 +69,12 @@ export function checkRateLimit(
 export async function checkRateLimitAsync(
   req: Request,
   limit: number = 60,
-  windowMs: number = 60 * 1000
+  windowMs: number = 60 * 1000,
+  scope?: string
 ) {
   const ip = getClientIp(req);
-  const result = await rateLimitAsync(ip, { limit, windowMs });
+  const identifier = scope ? `${scope}:${ip}` : ip;
+  const result = await rateLimitAsync(identifier, { limit, windowMs });
 
   const headers: Record<string, string> = {
     "X-RateLimit-Limit": result.limit.toString(),

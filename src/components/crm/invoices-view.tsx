@@ -76,6 +76,12 @@ interface AppointmentOption {
   serviceName: string;
   price: number;
   status: string;
+  invoiceItems?: Array<{
+    description: string;
+    serviceId?: string;
+    quantity: number;
+    unitPrice: number;
+  }>;
 }
 
 export function InvoicesView({ userRole }: { userRole?: string }) {
@@ -197,14 +203,18 @@ export function InvoicesView({ userRole }: { userRole?: string }) {
               setSelectedAppointmentId(matchedApt.id);
               setCustomerName(matchedApt.customerName);
               setCustomerPhone(matchedApt.customerPhone);
-              setLineItems([
-                {
-                  description: matchedApt.serviceName,
-                  serviceId: matchedApt.serviceId,
-                  quantity: 1,
-                  unitPrice: matchedApt.price,
-                },
-              ]);
+              setLineItems(
+                matchedApt.invoiceItems && matchedApt.invoiceItems.length > 0
+                  ? matchedApt.invoiceItems
+                  : [
+                      {
+                        description: matchedApt.serviceName,
+                        serviceId: matchedApt.serviceId,
+                        quantity: 1,
+                        unitPrice: matchedApt.price,
+                      },
+                    ]
+              );
               setShowCreateModal(true);
             }
           }
@@ -235,14 +245,18 @@ export function InvoicesView({ userRole }: { userRole?: string }) {
     if (apt) {
       setCustomerName(apt.customerName);
       setCustomerPhone(apt.customerPhone);
-      setLineItems([
-        {
-          description: apt.serviceName,
-          serviceId: apt.serviceId,
-          quantity: 1,
-          unitPrice: apt.price,
-        },
-      ]);
+      setLineItems(
+        apt.invoiceItems && apt.invoiceItems.length > 0
+          ? apt.invoiceItems
+          : [
+              {
+                description: apt.serviceName,
+                serviceId: apt.serviceId,
+                quantity: 1,
+                unitPrice: apt.price,
+              },
+            ]
+      );
     }
   };
 

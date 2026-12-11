@@ -8,6 +8,7 @@ import { Staff } from "@/lib/db/models/Staff";
 import { Invoice } from "@/lib/db/models/Invoice";
 import { sendWhatsAppTemplateMessage } from "./client";
 import { siteConfig } from "@/config/site";
+import { resolveAppointmentSummary } from "@/lib/appointments/helpers";
 
 /**
  * Formats a Date object in Indian Standard Time (Asia/Kolkata)
@@ -316,6 +317,10 @@ export async function processDueWhatsAppJobs(options?: {
 
         const customer = await Customer.findById(lockedJob.customerId);
         const service = await Service.findById(appointment.serviceId);
+        const aptSummary = resolveAppointmentSummary({
+          ...appointment.toObject(),
+          serviceId: service || appointment.serviceId,
+        });
 
         const { dateStr, timeStr } = formatKolkataDateTime(appointment.startAt);
 
@@ -327,7 +332,7 @@ export async function processDueWhatsAppJobs(options?: {
           idempotencyKey: `exec_${lockedJob.idempotencyKey || lockedJob._id.toString()}`,
           parameters: {
             customerName: customer?.name || "Valued Client",
-            serviceName: service?.name || "Salon Service",
+            serviceName: aptSummary.serviceName || "Salon Service",
             date: dateStr,
             time: timeStr,
             salonAddress: siteConfig.contact.address,
@@ -369,6 +374,10 @@ export async function processDueWhatsAppJobs(options?: {
 
         const customer = await Customer.findById(lockedJob.customerId);
         const service = await Service.findById(appointment.serviceId);
+        const aptSummary = resolveAppointmentSummary({
+          ...appointment.toObject(),
+          serviceId: service || appointment.serviceId,
+        });
 
         const sendResult = await sendWhatsAppTemplateMessage({
           recipientPhone: lockedJob.recipientPhone,
@@ -378,7 +387,7 @@ export async function processDueWhatsAppJobs(options?: {
           idempotencyKey: `exec_${lockedJob.idempotencyKey || lockedJob._id.toString()}`,
           parameters: {
             customerName: customer?.name || "Valued Client",
-            serviceName: service?.name || "Hair & Beauty Service",
+            serviceName: aptSummary.serviceName || "Hair & Beauty Service",
           },
         });
 

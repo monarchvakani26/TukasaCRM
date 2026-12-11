@@ -248,7 +248,7 @@ export function InvoicePdfDocument({ invoice }: PdfInvoiceProps) {
         <View style={styles.headerContainer}>
           <View>
             <Text style={styles.salonName}>Tukasa Salon & Spa</Text>
-            <Text style={styles.salonSub}>Solan Branch • Premium Salon</Text>
+            <Text style={styles.salonSub}>Chembur, Mumbai • Premium Salon</Text>
             <Text style={styles.salonAddress}>
               {siteConfig.contact.address}
               {"\n"}Phone: {siteConfig.contact.phone} | GSTIN: 02AAACT1234F1Z5

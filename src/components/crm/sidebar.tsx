@@ -83,7 +83,7 @@ export function Sidebar({ userRole = "STAFF", isOpen = false, onClose }: Sidebar
                 TUKASA
               </span>
               <span className="block text-xs font-medium tracking-wider text-muted-foreground uppercase">
-                Salon & Spa • Solan
+                Salon & Spa • Chembur
               </span>
             </div>
           </Link>
@@ -141,7 +141,7 @@ export function Sidebar({ userRole = "STAFF", isOpen = false, onClose }: Sidebar
         {/* Footer info */}
         <div className="border-t border-border/80 p-4">
           <div className="rounded-lg bg-salon-50 p-3 border border-salon-200/60 dark:bg-muted/40">
-            <p className="text-xs font-semibold text-salon-900">Branch: Solan</p>
+            <p className="text-xs font-semibold text-salon-900">Branch: Chembur, Mumbai</p>
             <p className="text-xs text-muted-foreground mt-0.5">
               Online Booking API v1 Active
             </p>

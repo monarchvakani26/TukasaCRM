@@ -8,6 +8,7 @@ import { requireAuthUser } from "@/lib/auth/permissions";
 import { apiSuccess, apiError } from "@/lib/api-response";
 import { sendWhatsAppTemplateMessage } from "@/lib/whatsapp/client";
 import { formatKolkataDateTime } from "@/lib/whatsapp/scheduler";
+import { resolveAppointmentSummary } from "@/lib/appointments/helpers";
 import { siteConfig } from "@/config/site";
 import { z } from "zod";
 
@@ -52,6 +53,10 @@ export async function POST(
       ? await Staff.findById(appointment.staffId)
       : null;
 
+    const aptSummary = resolveAppointmentSummary({
+      ...appointment.toObject(),
+      serviceId: service || appointment.serviceId,
+    });
     const { dateStr, timeStr } = formatKolkataDateTime(appointment.startAt);
 
     if (parsed.data.action === "CONFIRMATION") {
@@ -64,7 +69,7 @@ export async function POST(
         idempotencyKey,
         parameters: {
           customerName: customer.name || "Customer",
-          serviceName: service?.name || "Salon Treatment",
+          serviceName: aptSummary.serviceName,
           date: dateStr,
           time: timeStr,
           staffName: staff?.name || "Tukasa Stylist",
@@ -98,7 +103,7 @@ export async function POST(
         idempotencyKey,
         parameters: {
           customerName: customer.name || "Customer",
-          serviceName: service?.name || "Salon Treatment",
+          serviceName: aptSummary.serviceName,
           date: dateStr,
           time: timeStr,
           salonAddress: siteConfig.contact.address,

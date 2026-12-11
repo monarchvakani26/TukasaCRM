@@ -64,7 +64,7 @@ export default function LoginPage() {
             Tukasa Salon
           </h1>
           <p className="mt-1 text-sm font-medium tracking-wide uppercase text-muted-foreground">
-            Solan Branch • Staff Portal
+            Chembur, Mumbai • Staff Portal
           </p>
         </div>
 

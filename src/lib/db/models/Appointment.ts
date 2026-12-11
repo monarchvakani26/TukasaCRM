@@ -1,21 +1,50 @@
 import mongoose, { Schema, Model, Document } from "mongoose";
-import { AppointmentStatus, AppointmentSource } from "@/types/models";
+import { AppointmentStatus, AppointmentSource, ServiceCategory } from "@/types/models";
+
+export interface IAppointmentServiceItemDoc {
+  serviceId: mongoose.Types.ObjectId;
+  slug?: string;
+  name: string;
+  category?: ServiceCategory;
+  durationMinutes: number;
+  bufferTimeMinutes: number;
+  price: number;
+  priceFrom?: boolean;
+}
+
+export interface IAppointmentAddOnItemDoc {
+  serviceId?: mongoose.Types.ObjectId;
+  slug?: string;
+  name: string;
+  durationMinutes: number;
+  price: number;
+}
 
 export interface IAppointmentDocument extends Document {
   bookingReference: string;
   customerId: mongoose.Types.ObjectId;
   serviceId: mongoose.Types.ObjectId;
+  services?: IAppointmentServiceItemDoc[];
+  addOns?: IAppointmentAddOnItemDoc[];
+  serviceDurationMinutes?: number;
+  bufferTimeMinutes?: number;
+  totalDurationMinutes?: number;
+  totalAmount?: number;
+  occupiedEndAt?: Date;
   staffId?: mongoose.Types.ObjectId;
   date: string; // "YYYY-MM-DD"
   startTime: string; // "10:00"
   endTime: string; // "10:45"
   startAt: Date;
   endAt: Date;
-  slotLocks: string[]; // Discrete 15-minute interval lock tokens for atomic anti-double booking
+  slotLocks: string[]; // Discrete 5-minute aligned interval lock tokens for atomic anti-double booking
   status: AppointmentStatus;
   source: AppointmentSource;
   price: number;
   notes?: string;
+  idempotencyKey?: string;
+  publicTokenHash?: string;
+  whatsappOptIn?: boolean;
   confirmationSentAt?: Date;
   reminderSentAt?: Date;
   followupSentAt?: Date;
@@ -24,24 +53,24 @@ export interface IAppointmentDocument extends Document {
 }
 
 /**
- * Generate discrete 15-minute slot lock tokens for a given time interval
- * Example: 10:00 to 10:45 on 2026-11-10 for staff 123
- * Yields: ["2026-11-10_123_10:00", "2026-11-10_123_10:15", "2026-11-10_123_10:30"]
+ * Generate discrete 5-minute aligned slot lock tokens for a given time interval.
+ * Snapping to fixed 5-minute grid boundaries prevents staggered bookings (e.g. 10:20 vs 10:00)
+ * from bypassing MongoDB's unique multikey index on `slotLocks`.
  */
 export function generateSlotLockTokens(
   date: string,
-  staffId: string,
+  resourceId: string,
   startTime: string,
   endTime: string
 ): string[] {
   const [startH, startM] = startTime.split(":").map(Number);
   const [endH, endM] = endTime.split(":").map(Number);
 
-  let currentMinutes = startH * 60 + startM;
+  const intervalMinutes = 5;
+  let currentMinutes = Math.floor((startH * 60 + startM) / intervalMinutes) * intervalMinutes;
   const endMinutes = endH * 60 + endM;
 
   const tokens: string[] = [];
-  const intervalMinutes = 15;
 
   while (currentMinutes < endMinutes) {
     const h = Math.floor(currentMinutes / 60);
@@ -49,12 +78,84 @@ export function generateSlotLockTokens(
     const timeToken = `${h.toString().padStart(2, "0")}:${m
       .toString()
       .padStart(2, "0")}`;
-    tokens.push(`${date}_${staffId}_${timeToken}`);
+    tokens.push(`${date}_${resourceId}_${timeToken}`);
     currentMinutes += intervalMinutes;
   }
 
   return tokens;
 }
+
+const AppointmentServiceItemSchema = new Schema<IAppointmentServiceItemDoc>(
+  {
+    serviceId: {
+      type: Schema.Types.ObjectId,
+      ref: "Service",
+      required: true,
+    },
+    slug: {
+      type: String,
+      trim: true,
+    },
+    name: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+    category: {
+      type: String,
+      trim: true,
+    },
+    durationMinutes: {
+      type: Number,
+      required: true,
+      min: 1,
+    },
+    bufferTimeMinutes: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    price: {
+      type: Number,
+      required: true,
+      min: 0,
+    },
+    priceFrom: {
+      type: Boolean,
+      default: false,
+    },
+  },
+  { _id: false }
+);
+
+const AppointmentAddOnItemSchema = new Schema<IAppointmentAddOnItemDoc>(
+  {
+    serviceId: {
+      type: Schema.Types.ObjectId,
+      ref: "Service",
+    },
+    slug: {
+      type: String,
+      trim: true,
+    },
+    name: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+    durationMinutes: {
+      type: Number,
+      required: true,
+      min: 0,
+    },
+    price: {
+      type: Number,
+      required: true,
+      min: 0,
+    },
+  },
+  { _id: false }
+);
 
 const AppointmentSchema = new Schema<IAppointmentDocument>(
   {
@@ -76,6 +177,34 @@ const AppointmentSchema = new Schema<IAppointmentDocument>(
       type: Schema.Types.ObjectId,
       ref: "Service",
       required: [true, "Service is required"],
+      index: true,
+    },
+    services: {
+      type: [AppointmentServiceItemSchema],
+      default: undefined,
+    },
+    addOns: {
+      type: [AppointmentAddOnItemSchema],
+      default: undefined,
+    },
+    serviceDurationMinutes: {
+      type: Number,
+      min: 0,
+    },
+    bufferTimeMinutes: {
+      type: Number,
+      min: 0,
+    },
+    totalDurationMinutes: {
+      type: Number,
+      min: 0,
+    },
+    totalAmount: {
+      type: Number,
+      min: 0,
+    },
+    occupiedEndAt: {
+      type: Date,
       index: true,
     },
     staffId: {
@@ -140,6 +269,19 @@ const AppointmentSchema = new Schema<IAppointmentDocument>(
     notes: {
       type: String,
       maxlength: [1000, "Notes cannot exceed 1000 characters"],
+    },
+    idempotencyKey: {
+      type: String,
+      trim: true,
+      unique: true,
+      sparse: true,
+    },
+    publicTokenHash: {
+      type: String,
+      select: false,
+    },
+    whatsappOptIn: {
+      type: Boolean,
     },
     confirmationSentAt: {
       type: Date,

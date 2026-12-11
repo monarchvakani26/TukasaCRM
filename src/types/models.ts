@@ -97,13 +97,24 @@ export type ServiceCategory =
   | "WAXING_THREADING"
   | "OTHER";
 
+export type WebsiteCategoryId = "hair" | "beauty" | "makeup" | "nails";
+export type ServiceItemKind = "SERVICE" | "ADDON";
+
 export interface IService {
   _id: string;
+  slug?: string;
   name: string;
   category: ServiceCategory;
+  websiteCategoryId?: WebsiteCategoryId;
+  group?: string;
+  label?: string;
   durationMinutes: number;
   bufferTimeMinutes: number;
   price: number;
+  priceFrom?: boolean;
+  signature?: boolean;
+  itemKind?: ServiceItemKind;
+  addOnCategoryIds?: WebsiteCategoryId[];
   description?: string;
   isActive: boolean;
   createdAt: Date;
@@ -142,11 +153,37 @@ export type AppointmentStatus =
 
 export type AppointmentSource = "ONLINE_BOOKING" | "WALK_IN" | "PHONE_BOOKING";
 
+export interface IAppointmentServiceItem {
+  serviceId: string;
+  slug?: string;
+  name: string;
+  category?: ServiceCategory;
+  durationMinutes: number;
+  bufferTimeMinutes?: number;
+  price: number;
+  priceFrom?: boolean;
+}
+
+export interface IAppointmentAddOnItem {
+  serviceId?: string;
+  slug?: string;
+  name: string;
+  durationMinutes: number;
+  price: number;
+}
+
 export interface IAppointment {
   _id: string;
   bookingReference: string;
   customerId: string;
   serviceId: string;
+  services?: IAppointmentServiceItem[];
+  addOns?: IAppointmentAddOnItem[];
+  serviceDurationMinutes?: number;
+  bufferTimeMinutes?: number;
+  totalDurationMinutes?: number;
+  totalAmount?: number;
+  occupiedEndAt?: Date;
   staffId?: string;
   date: string; // "YYYY-MM-DD"
   startTime: string; // "10:00"
@@ -157,6 +194,8 @@ export interface IAppointment {
   source: AppointmentSource;
   price: number;
   notes?: string;
+  idempotencyKey?: string;
+  whatsappOptIn?: boolean;
   confirmationSentAt?: Date;
   reminderSentAt?: Date;
   followupSentAt?: Date;

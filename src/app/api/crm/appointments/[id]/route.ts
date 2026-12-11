@@ -11,6 +11,12 @@ import {
   rescheduleAppointmentReminder,
   formatKolkataDateTime,
 } from "@/lib/whatsapp/scheduler";
+import { resolveAppointmentSummary } from "@/lib/appointments/helpers";
+import {
+  minutesToTime,
+  parseKolkataDateTime,
+  timeToMinutes,
+} from "@/lib/booking/kolkata-time";
 import { z } from "zod";
 
 export const dynamic = "force-dynamic";
@@ -21,17 +27,6 @@ const UpdateAppointmentSchema = z.object({
   staffId: z.string().optional().nullable(),
   notes: z.string().max(1000).optional(),
 });
-
-function timeToMinutes(time: string): number {
-  const [h, m] = time.split(":").map(Number);
-  return h * 60 + m;
-}
-
-function minutesToTime(minutes: number): string {
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  return `${h.toString().padStart(2, "0")}:${m.toString().padStart(2, "0")}`;
-}
 
 export async function GET(
   req: NextRequest,
@@ -85,7 +80,11 @@ export async function PATCH(
       );
     }
 
-    const appointment = await Appointment.findById(appointmentId);
+    const appointment = await Appointment.findById(appointmentId).populate({
+      path: "serviceId",
+      model: Service,
+      select: "name durationMinutes bufferTimeMinutes price category",
+    });
     if (!appointment) {
       return apiError("Appointment not found", "NOT_FOUND", 404);
     }
@@ -112,6 +111,8 @@ export async function PATCH(
       appointment.notes = updates.notes;
     }
 
+    const summary = resolveAppointmentSummary(appointment);
+
     // Check if slot or staff changed
     if (
       newDate !== appointment.date ||
@@ -120,17 +121,14 @@ export async function PATCH(
     ) {
       isRescheduled = true;
 
-      const service = await Service.findById(appointment.serviceId);
-      if (!service) {
-        return apiError("Service not found", "NOT_FOUND", 404);
-      }
-
       const startMin = timeToMinutes(newStartTime);
-      const endMin = startMin + service.durationMinutes;
+      const endMin = startMin + summary.durationMinutes;
       const newEndTime = minutesToTime(endMin);
+      const newOccupiedEndTime = minutesToTime(endMin + summary.bufferTimeMinutes);
 
-      const newStartAt = new Date(`${newDate}T${newStartTime}:00Z`);
-      const newEndAt = new Date(`${newDate}T${newEndTime}:00Z`);
+      const newStartAt = parseKolkataDateTime(newDate, newStartTime);
+      const newEndAt = parseKolkataDateTime(newDate, newEndTime);
+      const newOccupiedEndAt = parseKolkataDateTime(newDate, newOccupiedEndTime);
 
       // Conflict check if staff assigned
       if (newStaffId) {
@@ -138,10 +136,10 @@ export async function PATCH(
           _id: { $ne: appointment._id },
           staffId: newStaffId,
           status: { $in: ["PENDING", "CONFIRMED", "IN_SERVICE"] },
+          startAt: { $lt: newOccupiedEndAt },
           $or: [
-            { startAt: { $lt: newEndAt, $gte: newStartAt } },
-            { endAt: { $gt: newStartAt, $lte: newEndAt } },
-            { startAt: { $lte: newStartAt }, endAt: { $gte: newEndAt } },
+            { occupiedEndAt: { $gt: newStartAt } },
+            { occupiedEndAt: { $exists: false }, endAt: { $gt: newStartAt } },
           ],
         });
 
@@ -155,7 +153,7 @@ export async function PATCH(
       }
 
       const newSlotLocks = newStaffId
-        ? generateSlotLockTokens(newDate, newStaffId, newStartTime, newEndTime)
+        ? generateSlotLockTokens(newDate, newStaffId, newStartTime, newOccupiedEndTime)
         : [];
 
       appointment.date = newDate;
@@ -163,6 +161,7 @@ export async function PATCH(
       appointment.endTime = newEndTime;
       appointment.startAt = newStartAt;
       appointment.endAt = newEndAt;
+      appointment.occupiedEndAt = newOccupiedEndAt;
       appointment.staffId = newStaffId as any;
       appointment.slotLocks = newSlotLocks;
     }
@@ -175,11 +174,8 @@ export async function PATCH(
         console.error("Error rescheduling reminder job:", e)
       );
 
-      Promise.all([
-        Customer.findById(appointment.customerId),
-        Service.findById(appointment.serviceId),
-      ])
-        .then(([custDoc, serviceDoc]) => {
+      Customer.findById(appointment.customerId)
+        .then((custDoc) => {
           if (!custDoc || !custDoc.phone) return;
 
           const { dateStr, timeStr } = formatKolkataDateTime(appointment.startAt);
@@ -192,7 +188,7 @@ export async function PATCH(
             idempotencyKey: `reschedule_${appointment.bookingReference}_${appointment.startAt.getTime()}`,
             parameters: {
               customerName: custDoc.name || "Customer",
-              serviceName: serviceDoc?.name || "Salon Treatment",
+              serviceName: summary.serviceName,
               newDate: dateStr,
               newTime: timeStr,
               bookingReference: appointment.bookingReference,

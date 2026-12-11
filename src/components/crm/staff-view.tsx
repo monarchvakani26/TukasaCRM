@@ -149,7 +149,7 @@ export function StaffView({ userRole }: { userRole?: string }) {
             Staff Members & Stylists
           </h2>
           <p className="text-sm text-muted-foreground mt-1">
-            Manage stylist profiles, weekly shifts, and working schedules for Tukasa Solan.
+            Manage stylist profiles, weekly shifts, and working schedules for Tukasa Salon Chembur.
           </p>
         </div>
 
