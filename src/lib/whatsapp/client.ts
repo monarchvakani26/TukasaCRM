@@ -1,4 +1,5 @@
 import { getWhatsAppConfig } from "@/config/whatsapp";
+import { getWhatsAppProvider } from "@/lib/whatsapp/provider";
 import { connectToDatabase } from "@/lib/db/mongodb";
 import { WhatsAppMessageLog } from "@/lib/db/models/WhatsAppMessageLog";
 import { Customer } from "@/lib/db/models/Customer";
@@ -186,90 +187,16 @@ export async function sendWhatsAppTemplateMessage(
     throw err;
   }
 
-  // 5. Verification of Production Credentials vs Simulation Mode
-  if (!config.isSimulationMode) {
-    if (!config.token || !config.phoneNumberId) {
-      messageLog.status = "FAILED";
-      messageLog.failedAt = new Date();
-      messageLog.error = {
-        code: "WHATSAPP_CONFIG_ERROR",
-        message:
-          "Missing Meta WhatsApp credentials (WHATSAPP_TOKEN, WHATSAPP_PHONE_NUMBER_ID) in live mode. Never silently simulate in production.",
-      };
-      await messageLog.save();
+  // 5. Route via Fail-Closed Provider Abstraction (Simulation by default; never calls Meta in simulation)
+  const provider = getWhatsAppProvider();
+  const dispatch = await provider.sendTemplate({
+    to: formattedPhone,
+    templateName: options.templateName,
+    templatePayload,
+  });
 
-      return {
-        success: false,
-        messageId: messageLog._id.toString(),
-        status: "FAILED",
-        isSimulated: false,
-        error: "Meta WhatsApp credentials are not configured in live environment",
-      };
-    }
-  } else {
-    // Explicit Simulation Mode Dispatch (Offline / Dev fallback)
-    const simMetaId = `wamid.sim_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    messageLog.metaMessageId = simMetaId;
-    messageLog.status = "SENT";
-    messageLog.sentAt = new Date();
-    await messageLog.save();
-
-    console.log(
-      `[WhatsApp Simulation Mode] Template "${options.templateName}" dispatched to ${formattedPhone} (Meta ID: ${simMetaId})`
-    );
-
-    return {
-      success: true,
-      messageId: messageLog._id.toString(),
-      metaMessageId: simMetaId,
-      status: "SENT",
-      isSimulated: true,
-    };
-  }
-
-  // 6. Live Meta WhatsApp Cloud API Dispatch
-  try {
-    const metaEndpoint = `${config.graphBaseUrl}/${config.phoneNumberId}/messages`;
-
-    const response = await fetch(metaEndpoint, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${config.token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        messaging_product: "whatsapp",
-        recipient_type: "individual",
-        to: formattedPhone,
-        type: "template",
-        template: templatePayload,
-      }),
-    });
-
-    const responseData = await response.json();
-
-    if (!response.ok || responseData.error) {
-      const errDetail = responseData.error || { message: "Unknown Meta API error" };
-      messageLog.status = "FAILED";
-      messageLog.failedAt = new Date();
-      messageLog.error = {
-        code: errDetail.code ? String(errDetail.code) : "META_API_ERROR",
-        message: errDetail.message || "Failed to dispatch WhatsApp message",
-        details: errDetail,
-      };
-      await messageLog.save();
-
-      return {
-        success: false,
-        messageId: messageLog._id.toString(),
-        status: "FAILED",
-        isSimulated: false,
-        error: errDetail.message,
-      };
-    }
-
-    const metaMessageId = responseData.messages?.[0]?.id;
-    messageLog.metaMessageId = metaMessageId;
+  if (dispatch.ok) {
+    messageLog.metaMessageId = dispatch.metaMessageId;
     messageLog.status = "SENT";
     messageLog.sentAt = new Date();
     await messageLog.save();
@@ -277,27 +204,28 @@ export async function sendWhatsAppTemplateMessage(
     return {
       success: true,
       messageId: messageLog._id.toString(),
-      metaMessageId,
+      metaMessageId: dispatch.metaMessageId,
       status: "SENT",
-      isSimulated: false,
-    };
-  } catch (netErr: any) {
-    messageLog.status = "FAILED";
-    messageLog.failedAt = new Date();
-    messageLog.error = {
-      code: "NETWORK_ERROR",
-      message: netErr.message || "Network error while connecting to Meta WhatsApp API",
-    };
-    await messageLog.save();
-
-    return {
-      success: false,
-      messageId: messageLog._id.toString(),
-      status: "FAILED",
-      isSimulated: false,
-      error: netErr.message,
+      isSimulated: dispatch.isSimulated,
     };
   }
+
+  messageLog.status = "FAILED";
+  messageLog.failedAt = new Date();
+  messageLog.error = {
+    code: dispatch.errorCode || "DISPATCH_FAILED",
+    message: dispatch.errorMessage || "Failed to dispatch WhatsApp message",
+    details: dispatch.errorDetails,
+  };
+  await messageLog.save();
+
+  return {
+    success: false,
+    messageId: messageLog._id.toString(),
+    status: "FAILED",
+    isSimulated: dispatch.isSimulated,
+    error: dispatch.errorMessage,
+  };
 }
 
 /**

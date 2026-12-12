@@ -139,8 +139,20 @@ export function CustomersView({ userRole }: { userRole?: string }) {
   const [profileData, setProfileData] = useState<CustomerProfileDetail | null>(null);
   const [appointmentHistory, setAppointmentHistory] = useState<AppointmentHistoryItem[]>([]);
   const [invoiceHistory, setInvoiceHistory] = useState<InvoiceHistoryItem[]>([]);
+  const [membershipHistory, setMembershipHistory] = useState<
+    Array<{
+      id: string;
+      membershipNumber: string;
+      planName: string;
+      status: string;
+      startDate: string;
+      expiryDate: string;
+      totalSavings: number;
+      redemptionCount: number;
+    }>
+  >([]);
   const [isProfileLoading, setIsProfileLoading] = useState(false);
-  const [profileTab, setProfileTab] = useState<"APPOINTMENTS" | "INVOICES" | "NOTES" | "CONSENT">("APPOINTMENTS");
+  const [profileTab, setProfileTab] = useState<"APPOINTMENTS" | "INVOICES" | "MEMBERSHIPS" | "NOTES" | "CONSENT">("APPOINTMENTS");
 
   // Inline notes save
   const [editableNotes, setEditableNotes] = useState("");
@@ -360,6 +372,7 @@ export function CustomersView({ userRole }: { userRole?: string }) {
         setProfileData(json.data.customer);
         setAppointmentHistory(json.data.appointments || []);
         setInvoiceHistory(json.data.invoices || []);
+        setMembershipHistory(json.data.memberships || []);
         setEditableNotes(json.data.customer.notes || "");
       }
     } catch (err) {
@@ -681,12 +694,14 @@ export function CustomersView({ userRole }: { userRole?: string }) {
                     className="p-4 space-y-2.5 cursor-pointer hover:bg-muted/20 transition-colors"
                     onClick={() => openCustomerProfile(c.id)}
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <p className="font-semibold text-sm text-foreground">{c.name}</p>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <p className="font-semibold text-sm text-foreground min-w-0 truncate" title={c.name}>
+                            {c.name}
+                          </p>
                           {c.status === "VIP" && (
-                            <span className="text-[10px] font-bold text-salon-gold bg-salon-dark px-1.5 py-0.5 rounded">
+                            <span className="shrink-0 text-[10px] font-bold text-salon-gold bg-salon-dark px-1.5 py-0.5 rounded">
                               VIP
                             </span>
                           )}
@@ -1073,6 +1088,17 @@ export function CustomersView({ userRole }: { userRole?: string }) {
                     </button>
                     <button
                       type="button"
+                      onClick={() => setProfileTab("MEMBERSHIPS")}
+                      className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors ${
+                        profileTab === "MEMBERSHIPS"
+                          ? "bg-primary text-primary-foreground"
+                          : "text-muted-foreground hover:bg-muted"
+                      }`}
+                    >
+                      Memberships ({membershipHistory.length})
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setProfileTab("NOTES")}
                       className={`px-3.5 py-2 text-xs font-semibold rounded-lg transition-colors ${
                         profileTab === "NOTES"
@@ -1189,6 +1215,56 @@ export function CustomersView({ userRole }: { userRole?: string }) {
                               >
                                 View in Billing &rarr;
                               </Link>
+                            </div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
+
+                  {/* Tab 2B: Customer Memberships */}
+                  {profileTab === "MEMBERSHIPS" && (
+                    <div className="space-y-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-muted-foreground">
+                          Subscriptions &amp; lifetime membership savings
+                        </span>
+                        <Link
+                          href="/memberships"
+                          className="text-xs font-semibold text-primary hover:underline"
+                        >
+                          Manage in Memberships &rarr;
+                        </Link>
+                      </div>
+                      {membershipHistory.length === 0 ? (
+                        <div className="text-center py-8 text-xs text-muted-foreground">
+                          This client does not have any memberships yet.
+                        </div>
+                      ) : (
+                        membershipHistory.map((m) => (
+                          <div
+                            key={m.id}
+                            className="rounded-xl border border-border/70 p-3.5 flex items-center justify-between gap-3 text-xs"
+                          >
+                            <div className="space-y-1 min-w-0 flex-1">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="font-mono font-bold text-foreground truncate">
+                                  {m.membershipNumber}
+                                </span>
+                                <Badge variant={m.status === "ACTIVE" ? "success" : "secondary"} className="text-[10px] shrink-0">
+                                  {m.status}
+                                </Badge>
+                              </div>
+                              <p className="font-medium text-foreground truncate">{m.planName}</p>
+                              <p className="text-muted-foreground">
+                                {formatDate(m.startDate)} → {formatDate(m.expiryDate)} ({m.redemptionCount} uses)
+                              </p>
+                            </div>
+                            <div className="text-right">
+                              <span className="block text-[11px] text-muted-foreground">Saved</span>
+                              <span className="font-bold text-emerald-700 text-sm">
+                                {formatCurrency(m.totalSavings)}
+                              </span>
                             </div>
                           </div>
                         ))

@@ -36,8 +36,16 @@ interface CampaignItem {
   _id: string;
   name: string;
   description?: string;
+  offerTitle?: string;
+  offerDescription?: string;
+  messageContent?: string;
+  campaignStartDate?: string;
+  campaignEndDate?: string;
+  audienceMode?: "ALL_ELIGIBLE" | "ACTIVE_MEMBERS" | "EXPIRING_MEMBERS" | "CUSTOM";
+  adminApproved?: boolean;
   templateName: string;
   templateParameters: Record<string, any>;
+  audienceFilter?: Record<string, any>;
   status: "DRAFT" | "SCHEDULED" | "PROCESSING" | "PAUSED" | "COMPLETED" | "CANCELLED";
   isImmutable: boolean;
   scheduledFor: string;
@@ -131,17 +139,36 @@ const TEMPLATE_CONFIG: Record<
   },
 };
 
-export function CampaignsView() {
+export function CampaignsView({ userRole = "RECEPTIONIST" }: { userRole?: string }) {
+  const isOwner = userRole === "OWNER";
   const [campaigns, setCampaigns] = useState<CampaignItem[]>([]);
   const [segments, setSegments] = useState<SavedSegmentItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [search, setSearch] = useState("");
+  const [bannerError, setBannerError] = useState<string | null>(null);
+  const [bannerSuccess, setBannerSuccess] = useState<string | null>(null);
 
-  // Create Campaign Modal State
+  // Create / Edit Campaign Modal State
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [editingCampaignId, setEditingCampaignId] = useState<string | null>(null);
   const [formName, setFormName] = useState("");
   const [formDescription, setFormDescription] = useState("");
+  const [formOfferDescription, setFormOfferDescription] = useState("");
+  const [formMessageContent, setFormMessageContent] = useState("");
+  const [formAudienceMode, setFormAudienceMode] = useState<
+    "ALL_ELIGIBLE" | "ACTIVE_MEMBERS" | "EXPIRING_MEMBERS" | "CUSTOM"
+  >("ALL_ELIGIBLE");
+  const [formPlanIdFilter, setFormPlanIdFilter] = useState("");
+  const [formExpiringDays, setFormExpiringDays] = useState(14);
+  const [formLastVisitDays, setFormLastVisitDays] = useState("");
+  const [formBirthdayMonth, setFormBirthdayMonth] = useState("");
+  const [formTagsFilter, setFormTagsFilter] = useState("");
+  const [formServiceIdFilter, setFormServiceIdFilter] = useState("");
+  const [formStartDate, setFormStartDate] = useState("");
+  const [formEndDate, setFormEndDate] = useState("");
+  const [membershipPlans, setMembershipPlans] = useState<Array<{ id: string; name: string }>>([]);
+  const [catalogServices, setCatalogServices] = useState<Array<{ id: string; name: string }>>([]);
   const [formTemplateName, setFormTemplateName] = useState<string>("promotional_offer");
   const [formTemplateParams, setFormTemplateParams] = useState<Record<string, string>>({
     offerTitle: "Weekend Luxury Hair Spa",
@@ -159,14 +186,19 @@ export function CampaignsView() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Audience Preview State inside Create Modal
-  const [audienceBreakdown, setAudienceBreakdown] = useState<SegmentationBreakdown | null>(null);
+  const [audienceBreakdown, setAudienceBreakdown] = useState<
+    (SegmentationBreakdown & { excludedInvalidPhone?: number }) | null
+  >(null);
   const [isPreviewingAudience, setIsPreviewingAudience] = useState(false);
 
   // Lifecycle Action Dialog State
   const [actionCampaign, setActionCampaign] = useState<CampaignItem | null>(null);
   const [actionType, setActionType] = useState<"PREPARE" | "PAUSE" | "RESUME" | "CANCEL" | null>(null);
   const [actionReason, setActionReason] = useState("");
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [adminConfirmChecked, setAdminConfirmChecked] = useState(false);
   const [isActionLoading, setIsActionLoading] = useState(false);
+  const [simRunningId, setSimRunningId] = useState<string | null>(null);
 
   // Recipients Inspection Modal State
   const [inspectCampaign, setInspectCampaign] = useState<CampaignItem | null>(null);
@@ -207,7 +239,46 @@ export function CampaignsView() {
   useEffect(() => {
     fetchCampaigns();
     fetchSegments();
+    fetch("/api/crm/memberships/plans")
+      .then((r) => r.json())
+      .then((j) => {
+        if (j.success && j.data?.plans) setMembershipPlans(j.data.plans);
+      })
+      .catch(() => {});
+    fetch("/api/crm/services?activeOnly=true")
+      .then((r) => r.json())
+      .then((j) => {
+        if (j.success && j.data?.services) {
+          setCatalogServices(j.data.services.filter((s: any) => s.isActive !== false));
+        }
+      })
+      .catch(() => {});
   }, [fetchCampaigns, fetchSegments]);
+
+  const buildCurrentAudienceFilter = (segId = selectedSegmentId) => {
+    let base: Record<string, any> = {};
+    if (segId !== "ALL") {
+      const found = segments.find((s) => s._id === segId);
+      if (found) base = { ...found.criteria };
+    }
+    return {
+      ...base,
+      audienceMode: formAudienceMode,
+      ...(formPlanIdFilter ? { membershipPlanIds: [formPlanIdFilter] } : {}),
+      ...(formAudienceMode === "EXPIRING_MEMBERS" ? { expiringWithinDays: formExpiringDays } : {}),
+      ...(formLastVisitDays ? { lastVisitWithinDays: Number(formLastVisitDays) } : {}),
+      ...(formBirthdayMonth ? { birthdayMonth: Number(formBirthdayMonth) } : {}),
+      ...(formTagsFilter.trim()
+        ? {
+            tags: formTagsFilter
+              .split(",")
+              .map((t) => t.trim())
+              .filter(Boolean),
+          }
+        : {}),
+      ...(formServiceIdFilter ? { serviceIds: [formServiceIdFilter] } : {}),
+    };
+  };
 
   // Handle Template change in Create Modal
   const handleTemplateChange = (tplName: string) => {
@@ -222,20 +293,16 @@ export function CampaignsView() {
     }
   };
 
-  // Preview audience for selected segment in Create Modal
+  // Preview audience for selected mode & filters in Create Modal
   const handleCalculateAudiencePreview = async (segId = selectedSegmentId) => {
     try {
       setIsPreviewingAudience(true);
-      let criteria = {};
-      if (segId !== "ALL") {
-        const found = segments.find((s) => s._id === segId);
-        if (found) criteria = found.criteria;
-      }
+      const audienceFilter = buildCurrentAudienceFilter(segId);
 
-      const res = await fetch("/api/crm/segments/preview", {
+      const res = await fetch("/api/crm/campaigns/preview", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ criteria }),
+        body: JSON.stringify({ audienceFilter }),
       });
 
       const json = await res.json();
@@ -250,8 +317,20 @@ export function CampaignsView() {
   };
 
   const openCreateModal = () => {
+    setEditingCampaignId(null);
     setFormName("");
     setFormDescription("");
+    setFormOfferDescription("");
+    setFormMessageContent("");
+    setFormAudienceMode("ALL_ELIGIBLE");
+    setFormPlanIdFilter("");
+    setFormExpiringDays(14);
+    setFormLastVisitDays("");
+    setFormBirthdayMonth("");
+    setFormTagsFilter("");
+    setFormServiceIdFilter("");
+    setFormStartDate("");
+    setFormEndDate("");
     setFormTemplateName("promotional_offer");
     setFormTemplateParams({
       offerTitle: "Weekend Luxury Hair Spa",
@@ -265,6 +344,28 @@ export function CampaignsView() {
     handleCalculateAudiencePreview("ALL");
   };
 
+  const openEditDraftModal = (camp: CampaignItem) => {
+    setEditingCampaignId(camp._id);
+    setFormName(camp.name);
+    setFormDescription(camp.description || "");
+    setFormOfferDescription(camp.offerDescription || "");
+    setFormMessageContent(camp.messageContent || "");
+    setFormAudienceMode(camp.audienceMode || "CUSTOM");
+    const af = camp.audienceFilter || {};
+    setFormPlanIdFilter(af.membershipPlanIds?.[0] || "");
+    setFormExpiringDays(af.expiringWithinDays || 14);
+    setFormLastVisitDays(af.lastVisitWithinDays ? String(af.lastVisitWithinDays) : "");
+    setFormBirthdayMonth(af.birthdayMonth ? String(af.birthdayMonth) : "");
+    setFormTagsFilter(Array.isArray(af.tags) ? af.tags.join(", ") : "");
+    setFormServiceIdFilter(af.serviceIds?.[0] || "");
+    setFormStartDate(camp.campaignStartDate ? String(camp.campaignStartDate).slice(0, 10) : "");
+    setFormEndDate(camp.campaignEndDate ? String(camp.campaignEndDate).slice(0, 10) : "");
+    setFormTemplateName(camp.templateName || "promotional_offer");
+    setFormTemplateParams(camp.templateParameters || {});
+    setFormError(null);
+    setShowCreateModal(true);
+  };
+
   const handleCreateCampaign = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
@@ -274,7 +375,6 @@ export function CampaignsView() {
       return;
     }
 
-    // Validate required template fields
     const tplConfig = TEMPLATE_CONFIG[formTemplateName];
     if (tplConfig) {
       for (const field of tplConfig.fields) {
@@ -287,20 +387,30 @@ export function CampaignsView() {
 
     try {
       setIsSubmitting(true);
-      let audienceFilter: any = undefined;
-      if (selectedSegmentId !== "ALL") {
-        const seg = segments.find((s) => s._id === selectedSegmentId);
-        if (seg) audienceFilter = seg.criteria;
-      }
-
+      const audienceFilter = buildCurrentAudienceFilter(selectedSegmentId);
       const scheduledIso = scheduledFor ? new Date(scheduledFor).toISOString() : undefined;
 
-      const res = await fetch("/api/crm/campaigns", {
-        method: "POST",
+      const endpoint = editingCampaignId
+        ? `/api/crm/campaigns/${editingCampaignId}`
+        : "/api/crm/campaigns";
+      const derivedOfferTitle =
+        formTemplateParams.offerTitle?.trim() ||
+        formTemplateParams.festivalName?.trim() ||
+        formTemplateParams.packageName?.trim() ||
+        formName.trim();
+
+      const res = await fetch(endpoint, {
+        method: editingCampaignId ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: formName.trim(),
           description: formDescription.trim() || undefined,
+          offerTitle: derivedOfferTitle || undefined,
+          offerDescription: formOfferDescription.trim() || undefined,
+          messageContent: formMessageContent.trim() || undefined,
+          campaignStartDate: formStartDate || undefined,
+          campaignEndDate: formEndDate || undefined,
+          audienceMode: formAudienceMode,
           templateName: formTemplateName,
           templateParameters: formTemplateParams,
           audienceFilter,
@@ -310,10 +420,15 @@ export function CampaignsView() {
 
       const json = await res.json();
       if (!res.ok || !json.success) {
-        throw new Error(json.error || "Failed to create campaign draft");
+        throw new Error(json.error?.message || json.error || "Failed to save campaign draft");
       }
 
       setShowCreateModal(false);
+      setEditingCampaignId(null);
+      setBannerError(null);
+      setBannerSuccess(
+        editingCampaignId ? "Campaign draft updated." : "Campaign draft created."
+      );
       fetchCampaigns();
     } catch (err: any) {
       setFormError(err.message || "An unexpected error occurred.");
@@ -322,8 +437,33 @@ export function CampaignsView() {
     }
   };
 
+  const handleRunSimulationDispatch = async (campaignId: string) => {
+    if (!isOwner || simRunningId) return;
+    setBannerError(null);
+    setBannerSuccess(null);
+    try {
+      setSimRunningId(campaignId);
+      const res = await fetch(`/api/crm/campaigns/${campaignId}/analytics`, { method: "POST" });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error?.message || json.error || "Simulation batch failed");
+      }
+      setBannerSuccess("Simulated campaign dispatch batch processed (no external messages sent).");
+      fetchCampaigns();
+    } catch (err: any) {
+      setBannerError(err.message || "Simulation dispatch error");
+    } finally {
+      setSimRunningId(null);
+    }
+  };
+
   const handleExecuteLifecycleAction = async () => {
-    if (!actionCampaign || !actionType) return;
+    if (!actionCampaign || !actionType || isActionLoading) return;
+    setActionError(null);
+    if (actionType === "PREPARE" && !adminConfirmChecked) {
+      setActionError("Please check the mandatory admin confirmation checkbox before approving this campaign.");
+      return;
+    }
 
     try {
       setIsActionLoading(true);
@@ -331,7 +471,8 @@ export function CampaignsView() {
       let payload: any = undefined;
 
       if (actionType === "PREPARE") {
-        endpoint = `/api/crm/campaigns/${actionCampaign._id}/prepare`;
+        endpoint = `/api/crm/campaigns/${actionCampaign._id}/approve`;
+        payload = { confirmApproval: true, approvalNote: actionReason || "Confirmed in CRM UI" };
       } else if (actionType === "PAUSE") {
         endpoint = `/api/crm/campaigns/${actionCampaign._id}/pause`;
         payload = { reason: actionReason || "Manual Owner Pause" };
@@ -350,15 +491,21 @@ export function CampaignsView() {
 
       const json = await res.json();
       if (!res.ok || !json.success) {
-        throw new Error(json.error || `Failed to execute ${actionType}`);
+        throw new Error(json.error?.message || json.error || `Failed to execute ${actionType}`);
       }
 
+      const completedType = actionType;
+      const completedName = actionCampaign.name;
       setActionCampaign(null);
       setActionType(null);
       setActionReason("");
+      setActionError(null);
+      setAdminConfirmChecked(false);
+      setBannerError(null);
+      setBannerSuccess(`Campaign "${completedName}" action (${completedType}) completed.`);
       fetchCampaigns();
     } catch (err: any) {
-      alert(`Error: ${err.message}`);
+      setActionError(err.message || "Action failed");
     } finally {
       setIsActionLoading(false);
     }
@@ -413,6 +560,19 @@ export function CampaignsView() {
 
   return (
     <div className="space-y-6">
+      {bannerError && (
+        <div className="p-3 rounded-xl border border-rose-300 bg-rose-50 text-rose-900 text-xs flex items-center justify-between gap-2">
+          <span>{bannerError}</span>
+          <button type="button" onClick={() => setBannerError(null)} className="shrink-0 font-bold">✕</button>
+        </div>
+      )}
+      {bannerSuccess && (
+        <div className="p-3 rounded-xl border border-emerald-300 bg-emerald-50 text-emerald-900 text-xs flex items-center justify-between gap-2">
+          <span>{bannerSuccess}</span>
+          <button type="button" onClick={() => setBannerSuccess(null)} className="shrink-0 font-bold">✕</button>
+        </div>
+      )}
+
       {/* KPI Header Bar */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <Card className="p-3.5 border-border">
@@ -463,15 +623,17 @@ export function CampaignsView() {
             <span className="hidden sm:inline ml-1.5">Refresh</span>
           </Button>
 
-          <Button
-            size="sm"
-            variant="default"
-            onClick={openCreateModal}
-            className="gap-1.5 bg-emerald-700 hover:bg-emerald-800 text-white shadow-sm"
-          >
-            <Plus className="h-4 w-4" />
-            <span>New Campaign</span>
-          </Button>
+          {isOwner && (
+            <Button
+              size="sm"
+              variant="default"
+              onClick={openCreateModal}
+              className="gap-1.5 bg-emerald-700 hover:bg-emerald-800 text-white shadow-sm"
+            >
+              <Plus className="h-4 w-4" />
+              <span>New Campaign</span>
+            </Button>
+          )}
         </div>
       </div>
 
@@ -499,15 +661,17 @@ export function CampaignsView() {
           <p className="text-xs mt-1 max-w-sm mx-auto">
             Create scheduled WhatsApp promotional broadcasts with audited audience snapshots, rate-limit protection, and live delivery tracking.
           </p>
-          <Button
-            size="sm"
-            variant="default"
-            onClick={openCreateModal}
-            className="mt-4 gap-1.5 bg-emerald-700 hover:bg-emerald-800 text-white"
-          >
-            <Plus className="h-4 w-4" />
-            <span>Create First Campaign</span>
-          </Button>
+          {isOwner && (
+            <Button
+              size="sm"
+              variant="default"
+              onClick={openCreateModal}
+              className="mt-4 gap-1.5 bg-emerald-700 hover:bg-emerald-800 text-white"
+            >
+              <Plus className="h-4 w-4" />
+              <span>Create First Campaign</span>
+            </Button>
+          )}
         </Card>
       ) : (
         <div className="space-y-4">
@@ -594,44 +758,71 @@ export function CampaignsView() {
 
                     {/* Action Buttons */}
                     <div className="flex flex-wrap items-center gap-2">
-                      {camp.status === "DRAFT" && (
-                        <Button
-                          size="sm"
-                          variant="default"
-                          onClick={() => {
-                            setActionCampaign(camp);
-                            setActionType("PREPARE");
-                          }}
-                          className="text-xs h-9 bg-purple-700 hover:bg-purple-800 text-white gap-1.5"
-                        >
-                          <Layers className="h-3.5 w-3.5" />
-                          <span>Lock & Schedule</span>
-                        </Button>
+                      {isOwner && camp.status === "DRAFT" && (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => openEditDraftModal(camp)}
+                            className="text-xs h-9"
+                          >
+                            Edit Draft
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="default"
+                            onClick={() => {
+                              setActionCampaign(camp);
+                              setActionType("PREPARE");
+                              setActionError(null);
+                              setAdminConfirmChecked(false);
+                            }}
+                            className="text-xs h-9 bg-purple-700 hover:bg-purple-800 text-white gap-1.5"
+                          >
+                            <Layers className="h-3.5 w-3.5" />
+                            <span>Approve &amp; Schedule</span>
+                          </Button>
+                        </>
                       )}
 
-                      {(camp.status === "SCHEDULED" || camp.status === "PROCESSING") && (
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => {
-                            setActionCampaign(camp);
-                            setActionType("PAUSE");
-                            setActionReason("Manual pause by salon owner");
-                          }}
-                          className="text-xs h-9 text-amber-700 border-amber-300 hover:bg-amber-50 gap-1.5"
-                        >
-                          <PauseCircle className="h-3.5 w-3.5" />
-                          <span>Pause</span>
-                        </Button>
+                      {isOwner && (camp.status === "SCHEDULED" || camp.status === "PROCESSING") && (
+                        <>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            isLoading={simRunningId === camp._id}
+                            disabled={Boolean(simRunningId)}
+                            onClick={() => handleRunSimulationDispatch(camp._id)}
+                            className="text-xs h-9 text-emerald-700 border-emerald-300 hover:bg-emerald-50 gap-1.5"
+                          >
+                            <Send className="h-3.5 w-3.5" />
+                            <span>Run Sim Batch</span>
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              setActionCampaign(camp);
+                              setActionType("PAUSE");
+                              setActionError(null);
+                              setActionReason("Manual pause by salon owner");
+                            }}
+                            className="text-xs h-9 text-amber-700 border-amber-300 hover:bg-amber-50 gap-1.5"
+                          >
+                            <PauseCircle className="h-3.5 w-3.5" />
+                            <span>Pause</span>
+                          </Button>
+                        </>
                       )}
 
-                      {camp.status === "PAUSED" && (
+                      {isOwner && camp.status === "PAUSED" && (
                         <Button
                           size="sm"
                           variant="default"
                           onClick={() => {
                             setActionCampaign(camp);
                             setActionType("RESUME");
+                            setActionError(null);
                           }}
                           className="text-xs h-9 bg-emerald-700 hover:bg-emerald-800 text-white gap-1.5"
                         >
@@ -640,13 +831,14 @@ export function CampaignsView() {
                         </Button>
                       )}
 
-                      {camp.status !== "COMPLETED" && camp.status !== "CANCELLED" && (
+                      {isOwner && camp.status !== "COMPLETED" && camp.status !== "CANCELLED" && (
                         <Button
                           size="sm"
                           variant="ghost"
                           onClick={() => {
                             setActionCampaign(camp);
                             setActionType("CANCEL");
+                            setActionError(null);
                             setActionReason("Cancelled by salon owner");
                           }}
                           className="text-xs h-9 text-rose-600 hover:bg-rose-50"
@@ -677,13 +869,15 @@ export function CampaignsView() {
       )}
 
       {/* Create Campaign Modal */}
-      {showCreateModal && (
+      {showCreateModal && isOwner && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="w-full max-w-2xl bg-card border border-border rounded-2xl shadow-2xl flex flex-col max-h-[90vh] overflow-hidden">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-border">
+          <div className="w-full max-w-2xl bg-card border border-border rounded-2xl shadow-2xl flex flex-col max-h-[90dvh] overflow-hidden">
+            <div className="shrink-0 flex items-center justify-between px-6 py-4 border-b border-border bg-card">
               <div className="flex items-center gap-2">
                 <Send className="h-5 w-5 text-emerald-600" />
-                <h3 className="font-serif text-lg font-bold text-foreground">Create Promotional Campaign</h3>
+                <h3 className="font-serif text-lg font-bold text-foreground">
+                  {editingCampaignId ? "Edit Promotional Campaign Draft" : "Create Promotional Campaign"}
+                </h3>
               </div>
               <button
                 type="button"
@@ -694,7 +888,8 @@ export function CampaignsView() {
               </button>
             </div>
 
-            <form onSubmit={handleCreateCampaign} className="flex-1 overflow-y-auto p-6 space-y-4">
+            <form onSubmit={handleCreateCampaign} className="flex-1 flex flex-col min-h-0">
+              <div className="flex-1 overflow-y-auto p-6 space-y-4">
               {formError && (
                 <div className="p-3 rounded-lg border border-rose-300 bg-rose-50 text-rose-900 text-xs">
                   {formError}
@@ -725,6 +920,37 @@ export function CampaignsView() {
                     value={scheduledFor}
                     onChange={(e) => setScheduledFor(e.target.value)}
                     className="h-10 text-sm"
+                  />
+                </div>
+              </div>
+
+              {/* Offer Highlights & Campaign Dates */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-1">
+                  <label className="text-xs text-muted-foreground block mb-1">Offer Highlights</label>
+                  <Input
+                    placeholder="Optional offer highlights"
+                    value={formOfferDescription}
+                    onChange={(e) => setFormOfferDescription(e.target.value)}
+                    className="h-9 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs text-muted-foreground block mb-1">Campaign Start Date</label>
+                  <Input
+                    type="date"
+                    value={formStartDate}
+                    onChange={(e) => setFormStartDate(e.target.value)}
+                    className="h-9 text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs text-muted-foreground block mb-1">Campaign End Date</label>
+                  <Input
+                    type="date"
+                    value={formEndDate}
+                    onChange={(e) => setFormEndDate(e.target.value)}
+                    className="h-9 text-xs"
                   />
                 </div>
               </div>
@@ -807,6 +1033,84 @@ export function CampaignsView() {
                 </div>
 
                 <select
+                  value={formAudienceMode}
+                  onChange={(e) => setFormAudienceMode(e.target.value as any)}
+                  className="w-full h-10 rounded-lg border border-input bg-card px-3 text-sm font-medium"
+                >
+                  <option value="ALL_ELIGIBLE">All Eligible Opted-In Customers</option>
+                  <option value="ACTIVE_MEMBERS">Active Salon Members</option>
+                  <option value="EXPIRING_MEMBERS">Expiring Members</option>
+                  <option value="CUSTOM">Custom Filtered Audience</option>
+                </select>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                  <select
+                    value={formPlanIdFilter}
+                    onChange={(e) => setFormPlanIdFilter(e.target.value)}
+                    className="h-9 rounded-lg border border-input bg-card px-2.5 text-xs"
+                  >
+                    <option value="">Any Membership Plan</option>
+                    {membershipPlans.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        Plan: {p.name}
+                      </option>
+                    ))}
+                  </select>
+
+                  {formAudienceMode === "EXPIRING_MEMBERS" ? (
+                    <Input
+                      type="number"
+                      min={1}
+                      max={365}
+                      value={formExpiringDays}
+                      onChange={(e) => setFormExpiringDays(Number(e.target.value) || 14)}
+                      placeholder="Expiring within days"
+                      className="h-9 text-xs"
+                    />
+                  ) : (
+                    <Input
+                      type="number"
+                      min={1}
+                      max={3650}
+                      value={formLastVisitDays}
+                      onChange={(e) => setFormLastVisitDays(e.target.value)}
+                      placeholder="Last visit within N days"
+                      className="h-9 text-xs"
+                    />
+                  )}
+
+                  <Input
+                    type="number"
+                    min={1}
+                    max={12}
+                    value={formBirthdayMonth}
+                    onChange={(e) => setFormBirthdayMonth(e.target.value)}
+                    placeholder="Birthday month (1-12)"
+                    className="h-9 text-xs"
+                  />
+
+                  <Input
+                    value={formTagsFilter}
+                    onChange={(e) => setFormTagsFilter(e.target.value)}
+                    placeholder="Tags (comma-separated)"
+                    className="h-9 text-xs"
+                  />
+
+                  <select
+                    value={formServiceIdFilter}
+                    onChange={(e) => setFormServiceIdFilter(e.target.value)}
+                    className="h-9 rounded-lg border border-input bg-card px-2.5 text-xs sm:col-span-2"
+                  >
+                    <option value="">Any Service History</option>
+                    {catalogServices.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        Service History: {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <select
                   value={selectedSegmentId}
                   onChange={(e) => {
                     setSelectedSegmentId(e.target.value);
@@ -814,7 +1118,7 @@ export function CampaignsView() {
                   }}
                   className="w-full h-10 rounded-lg border border-input bg-card px-3 text-sm font-medium"
                 >
-                  <option value="ALL">All Salon Clients (Broad Broadcast)</option>
+                  <option value="ALL">No Saved Segment Preset</option>
                   {segments.map((seg) => (
                     <option key={seg._id} value={seg._id}>
                       Saved Segment: {seg.name}
@@ -845,17 +1149,20 @@ export function CampaignsView() {
                       <div>• Pending Consent: {audienceBreakdown.excludedPending}</div>
                       <div>• Opted Out: {audienceBreakdown.excludedOptedOut}</div>
                       <div>• Legacy/Unknown: {audienceBreakdown.excludedLegacyOrUnknown}</div>
+                      <div>• Invalid Phone: {audienceBreakdown.excludedInvalidPhone ?? 0}</div>
                     </div>
                   </div>
                 )}
               </div>
+              </div>
 
-              {/* Submit Actions */}
-              <div className="pt-4 border-t border-border flex items-center justify-end gap-2">
+              {/* Sticky Modal Footer Actions */}
+              <div className="shrink-0 px-6 py-4 border-t border-border bg-card flex items-center justify-end gap-2">
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
+                  disabled={isSubmitting}
                   onClick={() => setShowCreateModal(false)}
                 >
                   Cancel
@@ -865,9 +1172,10 @@ export function CampaignsView() {
                   variant="default"
                   size="sm"
                   isLoading={isSubmitting}
+                  disabled={isSubmitting}
                   className="bg-emerald-700 hover:bg-emerald-800 text-white"
                 >
-                  Create Campaign Draft
+                  {editingCampaignId ? "Save Draft Changes" : "Create Campaign Draft"}
                 </Button>
               </div>
             </form>
@@ -876,7 +1184,7 @@ export function CampaignsView() {
       )}
 
       {/* Lifecycle Action Confirmation Dialog */}
-      {actionCampaign && actionType && (
+      {actionCampaign && actionType && isOwner && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-150">
           <div className="w-full max-w-md max-h-[90dvh] overflow-y-auto bg-card border border-border rounded-2xl shadow-2xl p-6 space-y-4">
             <div className="flex items-center gap-2.5">
@@ -885,6 +1193,12 @@ export function CampaignsView() {
                 Confirm {actionType} Campaign
               </h4>
             </div>
+
+            {actionError && (
+              <div className="p-3 rounded-lg border border-rose-300 bg-rose-50 text-rose-900 text-xs">
+                {actionError}
+              </div>
+            )}
 
             <p className="text-xs text-muted-foreground leading-relaxed">
               {actionType === "PREPARE" &&
@@ -896,6 +1210,20 @@ export function CampaignsView() {
               {actionType === "CANCEL" &&
                 `Are you sure you want to cancel "${actionCampaign.name}"? This is a terminal state; pending recipients will not be dispatched.`}
             </p>
+
+            {actionType === "PREPARE" && (
+              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-amber-300 bg-amber-50/70 text-xs text-amber-950 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={adminConfirmChecked}
+                  onChange={(e) => setAdminConfirmChecked(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span>
+                  <strong>Mandatory Admin Confirmation:</strong> I verify that consent eligibility and exclusions have been reviewed, and approve dispatching this campaign in Simulation Mode.
+                </span>
+              </label>
+            )}
 
             {(actionType === "PAUSE" || actionType === "CANCEL") && (
               <div>

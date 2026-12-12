@@ -1,5 +1,8 @@
+import mongoose from "mongoose";
 import { IAudienceFilter } from "@/types/models";
 import { Customer } from "@/lib/db/models/Customer";
+import { CustomerMembership } from "@/lib/db/models/CustomerMembership";
+import { Appointment } from "@/lib/db/models/Appointment";
 
 export interface SegmentationBreakdown {
   totalMatching: number;
@@ -8,8 +11,16 @@ export interface SegmentationBreakdown {
   excludedOptedOut: number;
   excludedOnCooldown: number;
   excludedLegacyOrUnknown: number;
+  excludedInvalidPhone?: number;
   netDispatchable: number;
 }
+
+const ALLOWED_AUDIENCE_MODES = [
+  "ALL_ELIGIBLE",
+  "ACTIVE_MEMBERS",
+  "EXPIRING_MEMBERS",
+  "CUSTOM",
+] as const;
 
 const ALLOWED_RECENCY = [
   "ALL",
@@ -164,6 +175,50 @@ export function validateAndSanitizeAudienceFilter(input: any): IAudienceFilter {
     }
   }
 
+  // 8. Extended Audience Mode, Membership Plans, Expiring Window, Last Visit Days & Service History
+  if (input.audienceMode !== undefined && input.audienceMode !== null && input.audienceMode !== "") {
+    if (typeof input.audienceMode !== "string" || !ALLOWED_AUDIENCE_MODES.includes(input.audienceMode as any)) {
+      throw new Error(`Invalid audienceMode. Allowed: ${ALLOWED_AUDIENCE_MODES.join(", ")}`);
+    }
+    sanitized.audienceMode = input.audienceMode as any;
+  }
+
+  if (input.membershipPlanIds !== undefined && input.membershipPlanIds !== null) {
+    if (!Array.isArray(input.membershipPlanIds)) {
+      throw new Error("membershipPlanIds must be an array of plan IDs");
+    }
+    const validIds = input.membershipPlanIds
+      .filter((id: any) => typeof id === "string" && mongoose.Types.ObjectId.isValid(id))
+      .map((id: string) => id.trim());
+    if (validIds.length > 0) sanitized.membershipPlanIds = validIds;
+  }
+
+  if (input.serviceIds !== undefined && input.serviceIds !== null) {
+    if (!Array.isArray(input.serviceIds)) {
+      throw new Error("serviceIds must be an array of service IDs");
+    }
+    const validIds = input.serviceIds
+      .filter((id: any) => typeof id === "string" && mongoose.Types.ObjectId.isValid(id))
+      .map((id: string) => id.trim());
+    if (validIds.length > 0) sanitized.serviceIds = validIds;
+  }
+
+  if (input.expiringWithinDays !== undefined && input.expiringWithinDays !== null && input.expiringWithinDays !== "") {
+    const d = Number(input.expiringWithinDays);
+    if (!Number.isInteger(d) || d < 1 || d > 365) {
+      throw new Error("expiringWithinDays must be an integer between 1 and 365");
+    }
+    sanitized.expiringWithinDays = d;
+  }
+
+  if (input.lastVisitWithinDays !== undefined && input.lastVisitWithinDays !== null && input.lastVisitWithinDays !== "") {
+    const d = Number(input.lastVisitWithinDays);
+    if (!Number.isInteger(d) || d < 1 || d > 3650) {
+      throw new Error("lastVisitWithinDays must be an integer between 1 and 3650");
+    }
+    sanitized.lastVisitWithinDays = d;
+  }
+
   return sanitized;
 }
 
@@ -235,7 +290,74 @@ export function buildBaseAudienceQuery(filter: IAudienceFilter): Record<string, 
     query.tags = { $in: filter.tags };
   }
 
+  // 8. Flexible lastVisitWithinDays filter
+  if (filter.lastVisitWithinDays) {
+    query.lastVisitAt = { $gte: new Date(now.getTime() - filter.lastVisitWithinDays * 86400000) };
+  }
+
   return query;
+}
+
+/**
+ * Resolves async membership & service-history constraints cleanly on top of synchronous base query.
+ */
+export async function resolveExtendedAudienceFilterQuery(
+  filter: IAudienceFilter
+): Promise<Record<string, any>> {
+  const baseQuery = buildBaseAudienceQuery(filter);
+  const now = new Date();
+  let candidateIdSets: Array<Set<string>> = [];
+
+  const needsActiveMembers = filter.audienceMode === "ACTIVE_MEMBERS" || (filter.membershipPlanIds && filter.membershipPlanIds.length > 0 && filter.audienceMode !== "EXPIRING_MEMBERS");
+  const needsExpiringMembers = filter.audienceMode === "EXPIRING_MEMBERS";
+
+  if (needsActiveMembers) {
+    const memQuery: Record<string, any> = {
+      status: "ACTIVE",
+      expiryDate: { $gt: now },
+    };
+    if (filter.membershipPlanIds && filter.membershipPlanIds.length > 0) {
+      memQuery.planId = { $in: filter.membershipPlanIds.map((id) => new mongoose.Types.ObjectId(id)) };
+    }
+    const custIds = await CustomerMembership.distinct("customerId", memQuery);
+    candidateIdSets.push(new Set(custIds.map((id: any) => id.toString())));
+  }
+
+  if (needsExpiringMembers) {
+    const days = filter.expiringWithinDays || 14;
+    const cutoff = new Date(now.getTime() + days * 86400000);
+    const expQuery: Record<string, any> = {
+      status: "ACTIVE",
+      expiryDate: { $gt: now, $lte: cutoff },
+    };
+    if (filter.membershipPlanIds && filter.membershipPlanIds.length > 0) {
+      expQuery.planId = { $in: filter.membershipPlanIds.map((id) => new mongoose.Types.ObjectId(id)) };
+    }
+    const custIds = await CustomerMembership.distinct("customerId", expQuery);
+    candidateIdSets.push(new Set(custIds.map((id: any) => id.toString())));
+  }
+
+  if (filter.serviceIds && filter.serviceIds.length > 0) {
+    const svcObjIds = filter.serviceIds.map((id) => new mongoose.Types.ObjectId(id));
+    const custIds = await Appointment.distinct("customerId", {
+      status: { $in: ["COMPLETED", "CONFIRMED", "IN_SERVICE"] },
+      $or: [{ serviceId: { $in: svcObjIds } }, { "services.serviceId": { $in: svcObjIds } }],
+    });
+    candidateIdSets.push(new Set(custIds.map((id: any) => id.toString())));
+  }
+
+  if (candidateIdSets.length > 0) {
+    let intersected = candidateIdSets[0];
+    for (let i = 1; i < candidateIdSets.length; i++) {
+      const next = candidateIdSets[i];
+      intersected = new Set(Array.from(intersected).filter((id) => next.has(id)));
+    }
+    baseQuery._id = {
+      $in: Array.from(intersected).map((id) => new mongoose.Types.ObjectId(id)),
+    };
+  }
+
+  return baseQuery;
 }
 
 /**
@@ -244,7 +366,7 @@ export function buildBaseAudienceQuery(filter: IAudienceFilter): Record<string, 
 export async function calculateAudienceBreakdown(
   filter: IAudienceFilter
 ): Promise<SegmentationBreakdown> {
-  const baseQuery = buildBaseAudienceQuery(filter);
+  const baseQuery = await resolveExtendedAudienceFilterQuery(filter);
   const now = new Date();
 
   const facetResult = await Customer.aggregate([
@@ -264,6 +386,15 @@ export async function calculateAudienceBreakdown(
           { $match: { whatsappConsent: "OPTED_OUT" } },
           { $count: "count" },
         ],
+        invalidPhone: [
+          {
+            $match: {
+              whatsappConsent: "CONSENTED",
+              phone: { $not: /^\d{10}$/ },
+            },
+          },
+          { $count: "count" },
+        ],
         onCooldown: [
           {
             $match: {
@@ -277,6 +408,8 @@ export async function calculateAudienceBreakdown(
           {
             $match: {
               whatsappConsent: "CONSENTED",
+              phone: /^\d{10}$/,
+              status: { $nin: ["BLOCKED", "INACTIVE"] },
               $or: [
                 { marketingCooldownUntil: { $exists: false } },
                 { marketingCooldownUntil: null },
@@ -307,6 +440,7 @@ export async function calculateAudienceBreakdown(
   const totalMatching = facet.totalMatching?.[0]?.count || 0;
   const pendingCount = facet.pending?.[0]?.count || 0;
   const optedOutCount = facet.optedOut?.[0]?.count || 0;
+  const invalidPhoneCount = facet.invalidPhone?.[0]?.count || 0;
   const onCooldownCount = facet.onCooldown?.[0]?.count || 0;
   const eligibleCount = facet.eligibleConsented?.[0]?.count || 0;
   const legacyCount = facet.legacyOrUnknown?.[0]?.count || 0;
@@ -318,6 +452,7 @@ export async function calculateAudienceBreakdown(
     excludedOptedOut: optedOutCount,
     excludedOnCooldown: onCooldownCount,
     excludedLegacyOrUnknown: legacyCount,
+    excludedInvalidPhone: invalidPhoneCount,
     netDispatchable: eligibleCount,
   };
 }

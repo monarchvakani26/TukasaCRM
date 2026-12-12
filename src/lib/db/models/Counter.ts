@@ -34,4 +34,23 @@ export async function getNextInvoiceNumber(): Promise<string> {
   return `INV-${yearMonth}-${seq.toString().padStart(4, "0")}`;
 }
 
+/**
+ * Concurrency-safe sequential membership number generator.
+ * Output format: TUK-MEM-YYYYMM-0001
+ */
+export async function getNextMembershipNumber(): Promise<string> {
+  const now = new Date();
+  const yearMonth = `${now.getFullYear()}${(now.getMonth() + 1).toString().padStart(2, "0")}`;
+  const counterId = `membership_${yearMonth}`;
+
+  const counter = await Counter.findByIdAndUpdate(
+    counterId,
+    { $inc: { seq: 1 } },
+    { new: true, upsert: true }
+  );
+
+  const seq = counter?.seq || 1;
+  return `TUK-MEM-${yearMonth}-${seq.toString().padStart(4, "0")}`;
+}
+
 export default Counter;

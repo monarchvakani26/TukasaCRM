@@ -62,6 +62,12 @@ export const siteConfig = {
       allowedRoles: ["OWNER", "RECEPTIONIST"],
     },
     {
+      title: "Memberships",
+      href: "/memberships",
+      icon: "BadgePercent",
+      allowedRoles: ["OWNER", "RECEPTIONIST"],
+    },
+    {
       title: "Services",
       href: "/services",
       icon: "Sparkles",

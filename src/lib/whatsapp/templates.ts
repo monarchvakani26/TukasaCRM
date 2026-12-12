@@ -45,7 +45,8 @@ export type ApprovedTemplateName =
   | "weekend_spa_special"
   | "reengagement_vip"
   | "birthday_greeting"
-  | "service_reminder_retention";
+  | "service_reminder_retention"
+  | "membership_otp";
 
 export interface AppointmentConfirmationParams {
   customerName: string;
@@ -134,6 +135,13 @@ export interface ServiceReminderRetentionParams {
   serviceName: string;
   daysSinceVisit: number;
   offerText?: string;
+}
+
+export interface MembershipOtpParams {
+  customerName: string;
+  membershipNumber: string;
+  otpMask: string; // Masked value e.g. "******" in message logs; never store plaintext OTP in logs
+  expiryMinutes: number;
 }
 
 export interface TemplateDefinition {
@@ -228,6 +236,13 @@ export const TEMPLATE_REGISTRY: Record<ApprovedTemplateName, TemplateDefinition>
     requiredParams: ["customerName", "serviceName", "daysSinceVisit"],
     optionalParams: ["offerText"],
     description: "Automated 30/45/60-day service touchup reminder",
+  },
+  membership_otp: {
+    name: "membership_otp",
+    category: "TRANSACTIONAL",
+    requiredParams: ["customerName", "membershipNumber", "otpMask", "expiryMinutes"],
+    optionalParams: [],
+    description: "One-time simulated WhatsApp verification code for membership discount redemption",
   },
 };
 
@@ -510,6 +525,25 @@ export function buildTemplatePayload(
               { type: "text", text: p.serviceName || "Salon Treatment" },
               { type: "text", text: `${p.daysSinceVisit || 30} days` },
               { type: "text", text: p.offerText || "Complimentary conditioning with your visit" },
+            ],
+          },
+        ],
+      };
+    }
+
+    case "membership_otp": {
+      const p = params as MembershipOtpParams;
+      return {
+        name: "membership_otp",
+        language: { code: languageCode },
+        components: [
+          {
+            type: "body",
+            parameters: [
+              { type: "text", text: p.customerName || "Member" },
+              { type: "text", text: p.membershipNumber || "TUK-MEM" },
+              { type: "text", text: p.otpMask || "******" },
+              { type: "text", text: `${p.expiryMinutes || 3} minutes` },
             ],
           },
         ],

@@ -5,6 +5,7 @@ import { Appointment } from "@/lib/db/models/Appointment";
 import { Service } from "@/lib/db/models/Service";
 import { Staff } from "@/lib/db/models/Staff";
 import { Invoice } from "@/lib/db/models/Invoice";
+import { CustomerMembership } from "@/lib/db/models/CustomerMembership";
 import { requireAuthUser } from "@/lib/auth/permissions";
 import { apiSuccess, apiError } from "@/lib/api-response";
 import { normalizePhone } from "@/lib/utils";
@@ -45,14 +46,17 @@ export async function GET(
       return apiError("Customer not found", "NOT_FOUND", 404);
     }
 
-    // Parallel fetch of Appointment History and Invoice History
-    const [appointments, invoices] = await Promise.all([
+    // Parallel fetch of Appointment History, Invoice History, and Memberships
+    const [appointments, invoices, memberships] = await Promise.all([
       Appointment.find({ customerId: customer._id })
         .populate({ path: "serviceId", model: Service, select: "name price durationMinutes category" })
         .populate({ path: "staffId", model: Staff, select: "name colorCode role" })
         .sort({ date: -1, startTime: -1 })
         .lean(),
       Invoice.find({ customerId: customer._id })
+        .sort({ createdAt: -1 })
+        .lean(),
+      CustomerMembership.find({ customerId: customer._id })
         .sort({ createdAt: -1 })
         .lean(),
     ]);
@@ -128,6 +132,16 @@ export async function GET(
       },
       appointments: formattedAppointments,
       invoices: formattedInvoices,
+      memberships: memberships.map((m) => ({
+        id: m._id.toString(),
+        membershipNumber: m.membershipNumber,
+        planName: m.planSnapshot?.name || "Membership",
+        status: m.status,
+        startDate: new Date(m.startDate).toISOString(),
+        expiryDate: new Date(m.expiryDate).toISOString(),
+        totalSavings: m.totalSavings || 0,
+        redemptionCount: m.redemptionCount || 0,
+      })),
     });
   } catch (error: any) {
     console.error("Get customer profile error:", error);

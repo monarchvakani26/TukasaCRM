@@ -1248,7 +1248,7 @@ export function WhatsAppView({ userRole }: { userRole?: string }) {
         </div>
       )}
 
-      {activeTab === "CAMPAIGNS" && userRole === "OWNER" && <CampaignsView />}
+      {activeTab === "CAMPAIGNS" && userRole === "OWNER" && <CampaignsView userRole={userRole} />}
       {activeTab === "RETENTION" && userRole === "OWNER" && <RetentionView />}
 
       {/* Modal: Send Test Message */}

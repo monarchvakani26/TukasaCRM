@@ -1,12 +1,14 @@
 import { NextRequest } from "next/server";
 import { connectToDatabase } from "@/lib/db/mongodb";
 import { Customer } from "@/lib/db/models/Customer";
+import { upsertCustomerConsentRecord } from "@/lib/db/models/CustomerConsent";
 import { requireAuthUser } from "@/lib/auth/permissions";
 import { apiSuccess, apiError } from "@/lib/api-response";
 import { z } from "zod";
 
 const ConsentUpdateSchema = z.object({
-  status: z.enum(["CONSENTED", "OPTED_OUT", "PENDING"]),
+  channel: z.enum(["WHATSAPP", "EMAIL"]).optional().default("WHATSAPP"),
+  status: z.enum(["CONSENTED", "OPTED_OUT", "PENDING", "UNKNOWN"]),
   evidenceType: z
     .enum(["WRITTEN_FORM", "DIGITAL_CHECKBOX", "INBOUND_KEYWORD", "VERIFIED_VERBAL"])
     .optional(),
@@ -51,12 +53,54 @@ export async function POST(
       );
     }
 
-    const { status, evidenceType, referenceId, notes, verifiedVerbalDetails } = parsed.data;
-    const previousStatus = customer.whatsappConsent || "PENDING";
+    const { channel, status, evidenceType, referenceId, notes, verifiedVerbalDetails } = parsed.data;
     const now = new Date();
 
+    if (channel === "EMAIL") {
+      const prevEmail = customer.emailConsent || "UNKNOWN";
+      const nextEmailStatus = status === "PENDING" ? "UNKNOWN" : status;
+      if (prevEmail === "OPTED_OUT" && nextEmailStatus === "UNKNOWN") {
+        return apiError(
+          "Cannot reset an OPTED_OUT email consent back to UNKNOWN.",
+          "OPTED_OUT_PROTECTION",
+          400
+        );
+      }
+      if (nextEmailStatus === "CONSENTED" && (!evidenceType || !referenceId?.trim())) {
+        return apiError(
+          "evidenceType and referenceId are mandatory when granting CONSENTED email status",
+          "MISSING_EVIDENCE_TYPE",
+          400
+        );
+      }
+      customer.emailConsent = nextEmailStatus;
+      customer.emailConsentSource = "CRM_MANUAL";
+      customer.emailConsentUpdatedAt = now;
+      await customer.save();
+      await upsertCustomerConsentRecord({
+        customerId: customer._id,
+        phone: customer.phone,
+        email: customer.email,
+        emailStatus: nextEmailStatus,
+        emailSource: "CRM_MANUAL",
+        evidenceType,
+        referenceId: referenceId?.trim(),
+        notes: notes?.trim(),
+        updatedBy: actorId,
+      });
+      return apiSuccess({
+        customerId: customer._id.toString(),
+        channel: "EMAIL",
+        emailConsent: customer.emailConsent,
+        message: `Email consent status successfully updated to ${customer.emailConsent}`,
+      });
+    }
+
+    const mappedWaStatus = status === "UNKNOWN" ? "PENDING" : status;
+    const previousStatus = customer.whatsappConsent || "PENDING";
+
     // Protect OPTED_OUT customers from being silently reset back to PENDING
-    if (previousStatus === "OPTED_OUT" && status === "PENDING") {
+    if (previousStatus === "OPTED_OUT" && mappedWaStatus === "PENDING") {
       return apiError(
         "Cannot reset an OPTED_OUT customer back to PENDING. Explicit opt-in evidence is required to re-subscribe.",
         "OPTED_OUT_PROTECTION",
@@ -65,7 +109,7 @@ export async function POST(
     }
 
     // 1. If transitioning to CONSENTED: Evidence and ReferenceId are strictly mandatory
-    if (status === "CONSENTED") {
+    if (mappedWaStatus === "CONSENTED") {
       if (!evidenceType) {
         return apiError(
           "evidenceType is mandatory when granting CONSENTED status ('WRITTEN_FORM', 'DIGITAL_CHECKBOX', 'INBOUND_KEYWORD', 'VERIFIED_VERBAL')",
@@ -126,7 +170,7 @@ export async function POST(
         performedByName: actorName,
         timestamp: now,
       });
-    } else if (status === "OPTED_OUT") {
+    } else if (mappedWaStatus === "OPTED_OUT") {
       // Opting out: Record timestamp and source, preserve audit log
       customer.whatsappConsent = "OPTED_OUT";
       customer.whatsappConsentSource = "CRM_MANUAL";
@@ -147,7 +191,7 @@ export async function POST(
         performedByName: actorName,
         timestamp: now,
       });
-    } else if (status === "PENDING") {
+    } else if (mappedWaStatus === "PENDING") {
       // Resetting to PENDING (only permitted if not OPTED_OUT)
       customer.whatsappConsent = "PENDING";
       customer.whatsappConsentSource = "CRM_MANUAL";
@@ -167,12 +211,24 @@ export async function POST(
     }
 
     await customer.save();
+    await upsertCustomerConsentRecord({
+      customerId: customer._id,
+      phone: customer.phone,
+      email: customer.email,
+      whatsappStatus: customer.whatsappConsent,
+      whatsappSource: customer.whatsappConsentSource || "CRM_MANUAL",
+      evidenceType: customer.consentEvidence?.evidenceType,
+      referenceId: customer.consentEvidence?.referenceId,
+      notes: notes?.trim(),
+      updatedBy: actorId,
+    });
 
     return apiSuccess({
       customerId: customer._id.toString(),
       name: customer.name,
       phone: customer.phone,
       whatsappConsent: customer.whatsappConsent,
+      emailConsent: customer.emailConsent || "UNKNOWN",
       whatsappConsentUpdatedAt: customer.whatsappConsentUpdatedAt,
       whatsappConsentSource: customer.whatsappConsentSource,
       consentEvidence: customer.consentEvidence,

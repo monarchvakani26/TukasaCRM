@@ -17,6 +17,10 @@ export interface IInvoiceDocument extends Document {
   discount: number;
   discountType: "FLAT" | "PERCENTAGE";
   discountValue: number;
+  membershipId?: mongoose.Types.ObjectId;
+  membershipRedemptionId?: mongoose.Types.ObjectId;
+  membershipDiscountAmount?: number;
+  billingTransactionId?: string;
   taxRate: number;
   taxAmount: number;
   total: number;
@@ -162,6 +166,23 @@ const InvoiceSchema = new Schema<IInvoiceDocument>(
       type: Number,
       default: 0,
       min: 0,
+    },
+    membershipId: {
+      type: Schema.Types.ObjectId,
+      ref: "CustomerMembership",
+    },
+    membershipRedemptionId: {
+      type: Schema.Types.ObjectId,
+      ref: "MembershipRedemption",
+    },
+    membershipDiscountAmount: {
+      type: Number,
+      default: 0,
+      min: 0,
+    },
+    billingTransactionId: {
+      type: String,
+      trim: true,
     },
     taxRate: {
       type: Number,

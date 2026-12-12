@@ -6,10 +6,11 @@ import { SavedAudienceSegment } from "@/lib/db/models/SavedAudienceSegment";
 import { Customer } from "@/lib/db/models/Customer";
 import {
   validateAndSanitizeAudienceFilter,
-  buildBaseAudienceQuery,
+  resolveExtendedAudienceFilterQuery,
   calculateAudienceBreakdown,
   SegmentationBreakdown,
 } from "@/lib/segments/query-builder";
+import { getFeatureConfig } from "@/config/features";
 import {
   validateTemplateParameters,
   isMarketingTemplate,
@@ -22,6 +23,13 @@ const RECIPIENT_BATCH_SIZE = 500;
 export interface CreateCampaignInput {
   name: string;
   description?: string;
+  offerTitle?: string;
+  offerDescription?: string;
+  messageContent?: string;
+  campaignStartDate?: string | Date;
+  campaignEndDate?: string | Date;
+  audienceMode?: "ALL_ELIGIBLE" | "ACTIVE_MEMBERS" | "EXPIRING_MEMBERS" | "CUSTOM";
+  rateLimitPerSecond?: number;
   templateName: string;
   templateLanguage?: string;
   templateParameters?: Record<string, string>;
@@ -34,6 +42,13 @@ export interface CreateCampaignInput {
 export interface UpdateCampaignInput {
   name?: string;
   description?: string;
+  offerTitle?: string;
+  offerDescription?: string;
+  messageContent?: string;
+  campaignStartDate?: string | Date | null;
+  campaignEndDate?: string | Date | null;
+  audienceMode?: "ALL_ELIGIBLE" | "ACTIVE_MEMBERS" | "EXPIRING_MEMBERS" | "CUSTOM";
+  rateLimitPerSecond?: number;
   templateName?: string;
   templateLanguage?: string;
   templateParameters?: Record<string, string>;
@@ -113,7 +128,11 @@ export async function createCampaignDraft(input: CreateCampaignInput): Promise<{
     effectiveFilter = input.audienceFilter;
   }
 
-  const sanitizedFilter = validateAndSanitizeAudienceFilter(effectiveFilter);
+    if (input.audienceMode && !effectiveFilter.audienceMode) {
+      effectiveFilter.audienceMode = input.audienceMode;
+    }
+
+    const sanitizedFilter = validateAndSanitizeAudienceFilter(effectiveFilter);
 
   // 4. Calculate Audience Preview Metrics
   const breakdown = await calculateAudienceBreakdown(sanitizedFilter);
@@ -135,6 +154,14 @@ export async function createCampaignDraft(input: CreateCampaignInput): Promise<{
   const campaign = await WhatsAppCampaign.create({
     name: input.name.trim(),
     description: input.description?.trim(),
+    offerTitle: input.offerTitle?.trim(),
+    offerDescription: input.offerDescription?.trim(),
+    messageContent: input.messageContent?.trim(),
+    campaignStartDate: input.campaignStartDate ? new Date(input.campaignStartDate) : undefined,
+    campaignEndDate: input.campaignEndDate ? new Date(input.campaignEndDate) : undefined,
+    audienceMode: input.audienceMode || sanitizedFilter.audienceMode || "CUSTOM",
+    rateLimitPerSecond: Math.min(10, Math.max(1, input.rateLimitPerSecond || 10)),
+    adminApproved: false,
     templateName: input.templateName.trim(),
     templateLanguage: input.templateLanguage || "en",
     templateParameters: input.templateParameters || {},
@@ -191,6 +218,19 @@ export async function updateCampaignDraft(
 
   if (input.description !== undefined) {
     campaign.description = input.description?.trim();
+  }
+  if (input.offerTitle !== undefined) campaign.offerTitle = input.offerTitle?.trim();
+  if (input.offerDescription !== undefined) campaign.offerDescription = input.offerDescription?.trim();
+  if (input.messageContent !== undefined) campaign.messageContent = input.messageContent?.trim();
+  if (input.campaignStartDate !== undefined) {
+    campaign.campaignStartDate = input.campaignStartDate ? new Date(input.campaignStartDate) : undefined;
+  }
+  if (input.campaignEndDate !== undefined) {
+    campaign.campaignEndDate = input.campaignEndDate ? new Date(input.campaignEndDate) : undefined;
+  }
+  if (input.audienceMode !== undefined) campaign.audienceMode = input.audienceMode;
+  if (input.rateLimitPerSecond !== undefined) {
+    campaign.rateLimitPerSecond = Math.min(10, Math.max(1, input.rateLimitPerSecond));
   }
 
   const newTemplate = input.templateName || campaign.templateName;
@@ -320,10 +360,11 @@ export async function prepareCampaignSnapshot(
     ? campaign.scheduledFor
     : new Date();
 
-  const baseQuery = buildBaseAudienceQuery(sanitizedFilter);
+  const baseQuery = await resolveExtendedAudienceFilterQuery(sanitizedFilter);
   const eligibleQuery: Record<string, any> = {
     ...baseQuery,
     whatsappConsent: "CONSENTED",
+    phone: /^\d{10}$/,
     status: { $nin: ["BLOCKED", "INACTIVE"] },
     $or: [
       { marketingCooldownUntil: { $exists: false } },
@@ -825,5 +866,100 @@ export async function reconcileCampaignCounters(
     reconciliationRequiredCount,
     pendingCount,
     processingCount,
+  };
+}
+
+/**
+ * Enforces mandatory final admin confirmation before a campaign can be locked & scheduled.
+ */
+export async function approveAndPrepareCampaign(input: {
+  campaignId: string;
+  approvedBy: string;
+  confirmApproval: boolean;
+  approvalNote?: string;
+  launchNow?: boolean;
+}) {
+  if (!getFeatureConfig().whatsappCampaignsEnabled) {
+    throw new Error("WhatsApp campaigns are disabled by configuration.");
+  }
+
+  if (!input.confirmApproval) {
+    throw new Error(
+      "ADMIN_CONFIRMATION_REQUIRED: Explicit final admin confirmation (confirmApproval=true) is mandatory before launching a WhatsApp campaign."
+    );
+  }
+
+  await connectToDatabase();
+  const campaign = await WhatsAppCampaign.findById(input.campaignId);
+  if (!campaign) {
+    throw new Error("Campaign not found.");
+  }
+
+  if (!campaign.adminApproved) {
+    campaign.adminApproved = true;
+    campaign.approvedBy = input.approvedBy;
+    campaign.approvedAt = new Date();
+    if (input.approvalNote) campaign.approvalNote = input.approvalNote.trim();
+    if (input.launchNow) {
+      campaign.scheduledFor = undefined;
+    }
+    campaign.auditLog.push({
+      action: "APPROVED",
+      performedBy: input.approvedBy,
+      timestamp: new Date(),
+      details: input.approvalNote?.trim() || "Admin confirmed consent summary and approved campaign.",
+    });
+    await campaign.save();
+  }
+
+  return prepareCampaignSnapshot(input.campaignId, input.approvedBy);
+}
+
+/**
+ * Computes full analytics for a campaign directly from ground-truth recipients + logs.
+ */
+export async function getCampaignAnalytics(campaignId: string) {
+  await connectToDatabase();
+  const campaign = await WhatsAppCampaign.findById(campaignId).lean();
+  if (!campaign) {
+    throw new Error("Campaign not found.");
+  }
+
+  const counts = await reconcileCampaignCounters(campaign._id);
+  const totalRecipients =
+    counts.sentCount +
+    counts.failedCount +
+    counts.skippedCount +
+    counts.reconciliationRequiredCount +
+    counts.pendingCount +
+    counts.processingCount;
+
+  const deliveryRate =
+    counts.sentCount > 0 ? Math.round((counts.deliveredCount / counts.sentCount) * 1000) / 10 : 0;
+  const readRate =
+    counts.deliveredCount > 0
+      ? Math.round((counts.readCount / counts.deliveredCount) * 1000) / 10
+      : 0;
+  const failureRate =
+    counts.sentCount + counts.failedCount > 0
+      ? Math.round((counts.failedCount / (counts.sentCount + counts.failedCount)) * 1000) / 10
+      : 0;
+
+  return {
+    campaignId: campaign._id.toString(),
+    name: campaign.name,
+    status: campaign.status,
+    audienceMode: campaign.audienceMode || "CUSTOM",
+    adminApproved: Boolean(campaign.adminApproved),
+    approvedAt: campaign.approvedAt ? new Date(campaign.approvedAt).toISOString() : null,
+    targetCount: campaign.targetCount || 0,
+    eligibleCount: campaign.eligibleCount || 0,
+    excludedCount: campaign.excludedCount || 0,
+    totalRecipients,
+    ...counts,
+    deliveryRate,
+    readRate,
+    failureRate,
+    auditLog: campaign.auditLog || [],
   };
 }

@@ -14,6 +14,19 @@ services:
         value: "20"
       - key: WHATSAPP_SIMULATION_MODE
         value: "true"
+      - key: WHATSAPP_MODE
+        value: simulation
+      - key: WHATSAPP_REAL_SENDING
+        value: "false"
+      - key: CONTACT_IMPORT_ENABLED
+        value: "true"
+      - key: MEMBERSHIP_MODULE_ENABLED
+        value: "true"
+      - key: MEMBERSHIP_OTP_MODE
+        value: simulation
+      - key: WHATSAPP_CAMPAIGNS_ENABLED
+        value: "true"
+      # DEMO_OTP_INSPECTOR_ENABLED stays unset/disabled by default in production.
       - key: MONGODB_URI
         sync: false
       # Set NEXTAUTH_URL and ALLOWED_BOOKING_ORIGINS to the generated https://<service>.onrender.com URL

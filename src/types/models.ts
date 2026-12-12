@@ -15,6 +15,7 @@ export interface IUser {
 
 export type CustomerStatus = "ACTIVE" | "INACTIVE" | "VIP" | "BLOCKED";
 export type WhatsAppConsentStatus = "CONSENTED" | "OPTED_OUT" | "PENDING";
+export type MarketingChannelConsentStatus = "UNKNOWN" | "CONSENTED" | "OPTED_OUT";
 export type WhatsAppConsentSource = "CRM_MANUAL" | "WEB_BOOKING" | "WHATSAPP_INBOUND" | "IMPORT";
 
 export type ConsentEvidenceType =
@@ -66,6 +67,9 @@ export interface ICustomer {
   whatsappConsent: WhatsAppConsentStatus;
   whatsappConsentUpdatedAt?: Date;
   whatsappConsentSource?: WhatsAppConsentSource;
+  emailConsent?: MarketingChannelConsentStatus;
+  emailConsentUpdatedAt?: Date;
+  emailConsentSource?: WhatsAppConsentSource;
   consentEvidence?: IConsentEvidence;
   consentAuditLog?: IConsentAuditEntry[];
   totalVisits: number;
@@ -337,8 +341,23 @@ export type CampaignStatus =
   | "COMPLETED"
   | "CANCELLED";
 
+export type CampaignAudienceMode =
+  | "ALL_ELIGIBLE"
+  | "ACTIVE_MEMBERS"
+  | "EXPIRING_MEMBERS"
+  | "CUSTOM";
+
 export interface ICampaignAuditEntry {
-  action: "CREATED" | "EDITED" | "ACTIVATED" | "PAUSED" | "RESUMED" | "CANCELLED" | "AUTO_HALTED" | "COMPLETED";
+  action:
+    | "CREATED"
+    | "EDITED"
+    | "APPROVED"
+    | "ACTIVATED"
+    | "PAUSED"
+    | "RESUMED"
+    | "CANCELLED"
+    | "AUTO_HALTED"
+    | "COMPLETED";
   performedBy: string;
   timestamp: Date;
   details?: string;
@@ -346,6 +365,11 @@ export interface ICampaignAuditEntry {
 
 export interface IAudienceFilter {
   segmentId?: string;
+  audienceMode?: CampaignAudienceMode;
+  membershipPlanIds?: string[];
+  expiringWithinDays?: number;
+  lastVisitWithinDays?: number;
+  serviceIds?: string[];
   recency?: "ALL" | "LAST_30_DAYS" | "INACTIVE_30" | "INACTIVE_45" | "INACTIVE_60" | "INACTIVE_90";
   minVisits?: number;
   maxVisits?: number;
@@ -361,6 +385,16 @@ export interface IWhatsAppCampaign {
   _id: string;
   name: string;
   description?: string;
+  offerTitle?: string;
+  offerDescription?: string;
+  messageContent?: string;
+  campaignStartDate?: Date;
+  campaignEndDate?: Date;
+  audienceMode?: CampaignAudienceMode;
+  adminApproved?: boolean;
+  approvedBy?: string;
+  approvedAt?: Date;
+  rateLimitPerSecond?: number;
   templateName: string;
   templateLanguage: string;
   templateParameters: Record<string, string>;

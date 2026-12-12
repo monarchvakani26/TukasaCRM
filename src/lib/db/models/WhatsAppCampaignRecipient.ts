@@ -13,6 +13,8 @@ export interface IWhatsAppCampaignRecipientDocument extends Document {
   lockedAt?: Date;
   lockedBy?: string;
   attempts: number;
+  maxAttempts: number;
+  nextRetryAt?: Date;
   sentAt?: Date;
   deliveredAt?: Date;
   readAt?: Date;
@@ -89,6 +91,15 @@ const WhatsAppCampaignRecipientSchema =
       attempts: {
         type: Number,
         default: 0,
+      },
+      maxAttempts: {
+        type: Number,
+        default: 3,
+        min: 1,
+      },
+      nextRetryAt: {
+        type: Date,
+        index: true,
       },
       sentAt: {
         type: Date,

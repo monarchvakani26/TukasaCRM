@@ -10,6 +10,9 @@ import { apiSuccess, apiError } from "@/lib/api-response";
 import { normalizePhone } from "@/lib/utils";
 import { calculateInvoiceFinancials } from "@/lib/money";
 import { sendWhatsAppTemplateMessage } from "@/lib/whatsapp/client";
+import { MembershipHttpError } from "@/lib/memberships/membership-service";
+import { consumeOtpAndRedeemMembership } from "@/lib/memberships/otp-service";
+import { MembershipRedemption } from "@/lib/db/models/MembershipRedemption";
 import { z } from "zod";
 
 export const dynamic = "force-dynamic";
@@ -34,6 +37,11 @@ const CreateInvoiceSchema = z.object({
   paymentMethod: z.enum(["UPI", "CASH", "CARD", "ONLINE"]).optional(),
   notes: z.string().max(1000).optional(),
   sendWhatsAppReceipt: z.boolean().optional().default(false),
+  membershipId: z.string().optional(),
+  membershipOtpId: z.string().optional(),
+  billingTransactionId: z.string().trim().optional(),
+  applyFreeServices: z.boolean().optional().default(true),
+  selectedMonthlyBenefitCode: z.string().optional(),
 });
 
 export async function GET(req: NextRequest) {
@@ -264,11 +272,45 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 3. Server-side integer-paise financial calculations (Business Rule: Precision money, avoid floats)
+    // 3. Optional OTP-Verified Membership Discount Redemption
+    let effectiveDiscountType = discountType;
+    let effectiveDiscountValue = discountValue;
+    let membershipDiscountAmount = 0;
+    let membershipRedemptionId: string | undefined;
+
+    if (parsed.data.membershipId) {
+      if (!parsed.data.membershipOtpId || !parsed.data.billingTransactionId) {
+        return apiError(
+          "Verified WhatsApp OTP (membershipOtpId and billingTransactionId) is required before applying a membership discount.",
+          "OTP_VERIFICATION_REQUIRED",
+          403
+        );
+      }
+
+      const { redemption, benefit } = await consumeOtpAndRedeemMembership({
+        otpId: parsed.data.membershipOtpId,
+        customerId: resolvedCustomerId!,
+        membershipId: parsed.data.membershipId,
+        billingTransactionId: parsed.data.billingTransactionId,
+        items,
+        applyFreeServices: parsed.data.applyFreeServices,
+        selectedMonthlyBenefitCode: parsed.data.selectedMonthlyBenefitCode,
+        notes: "Redeemed via CRM Invoice Creation",
+        actorId: (user as any).id || (user as any).userId || "STAFF",
+        actorName: user.name || user.email,
+      });
+
+      membershipDiscountAmount = benefit.discountAmount;
+      membershipRedemptionId = redemption._id.toString();
+      effectiveDiscountType = "FLAT";
+      effectiveDiscountValue = membershipDiscountAmount;
+    }
+
+    // 4. Server-side integer-paise financial calculations (Business Rule: Precision money, avoid floats)
     const financials = calculateInvoiceFinancials(
       items,
-      discountType,
-      discountValue,
+      effectiveDiscountType,
+      effectiveDiscountValue,
       taxRate,
       paidAmount
     );
@@ -310,8 +352,12 @@ export async function POST(req: NextRequest) {
       items: itemSnapshots,
       subtotal: financials.subtotal,
       discount: financials.discount,
-      discountType,
-      discountValue,
+      discountType: effectiveDiscountType,
+      discountValue: effectiveDiscountValue,
+      membershipId: parsed.data.membershipId || undefined,
+      membershipRedemptionId: membershipRedemptionId || undefined,
+      membershipDiscountAmount,
+      billingTransactionId: parsed.data.billingTransactionId || undefined,
       taxRate: financials.taxRate,
       taxAmount: financials.taxAmount,
       total: financials.total,
@@ -325,12 +371,21 @@ export async function POST(req: NextRequest) {
           action: "INVOICE_CREATED",
           by: user.name || user.email || "System User",
           timestamp: new Date(),
-          details: `Invoice created for amount ₹${financials.total} (Initial payment: ₹${financials.paidAmount})`,
+          details: `Invoice created for amount ₹${financials.total} (Initial payment: ₹${financials.paidAmount})${
+            membershipDiscountAmount > 0 ? ` — Membership Discount Applied: ₹${membershipDiscountAmount}` : ""
+          }`,
         },
       ],
       notes: notes?.trim() || undefined,
       paidAt,
     });
+
+    if (membershipRedemptionId) {
+      await MembershipRedemption.updateOne(
+        { _id: membershipRedemptionId },
+        { $set: { invoiceId: newInvoice._id } }
+      ).catch((e) => console.error("Error linking redemption to invoice:", e));
+    }
 
     // 7. Post-Billing State Updates (Atomic customer and appointment updates)
     if (financials.paidAmount > 0) {
@@ -395,6 +450,9 @@ export async function POST(req: NextRequest) {
     );
   } catch (error: any) {
     console.error("Create invoice error:", error);
+    if (error instanceof MembershipHttpError) {
+      return apiError(error.message, error.code, error.status, error.details);
+    }
     if (error.code === 11000) {
       return apiError(
         "A duplicate invoice collision occurred. Please retry.",

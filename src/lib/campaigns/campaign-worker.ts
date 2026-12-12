@@ -3,6 +3,9 @@ import { connectToDatabase } from "@/lib/db/mongodb";
 import { WhatsAppCampaign, IWhatsAppCampaignDocument } from "@/lib/db/models/WhatsAppCampaign";
 import { WhatsAppCampaignRecipient, IWhatsAppCampaignRecipientDocument } from "@/lib/db/models/WhatsAppCampaignRecipient";
 import { Customer } from "@/lib/db/models/Customer";
+import { CustomerConsent } from "@/lib/db/models/CustomerConsent";
+import { WhatsAppMessageLog } from "@/lib/db/models/WhatsAppMessageLog";
+import { getFeatureConfig } from "@/config/features";
 import { sendWhatsAppTemplateMessage, WhatsAppSendResult } from "@/lib/whatsapp/client";
 import { acquireMarketingDispatchToken } from "@/lib/whatsapp/rate-limiter";
 import { normalizePhone } from "@/lib/utils";
@@ -18,6 +21,7 @@ export interface CampaignWorkerOptions {
   maxDispatches?: number;
   simulateAmbiguousTimeoutForTest?: boolean;
   simulateFailureForTest?: boolean;
+  simulateTransientFailureForTest?: boolean;
 }
 
 export interface CampaignWorkerResult {
@@ -118,6 +122,10 @@ export async function processDueCampaignRecipients(
     details: [],
   };
 
+  if (!getFeatureConfig().whatsappCampaignsEnabled) {
+    return summary;
+  }
+
   // 1. Reclaim stale worker locks older than 5 minutes
   summary.staleLocksReclaimed = await reclaimStaleCampaignLocks();
 
@@ -159,11 +167,16 @@ export async function processDueCampaignRecipients(
 
   // 3. Process recipients in bounded loop
   while (summary.processed < maxDispatches) {
-    // Concurrency-Safe Atomic Claim: Only one worker can claim this recipient
+    // Concurrency-Safe Atomic Claim: Only one worker can claim this recipient (respecting retry backoff)
     const recipient = await WhatsAppCampaignRecipient.findOneAndUpdate(
       {
         campaignId: { $in: activeCampaignIds },
         status: "PENDING",
+        $or: [
+          { nextRetryAt: { $exists: false } },
+          { nextRetryAt: null },
+          { nextRetryAt: { $lte: new Date() } },
+        ],
       },
       {
         $set: {
@@ -255,6 +268,27 @@ export async function processDueCampaignRecipients(
       continue;
     }
 
+    const normalizedConsent = await CustomerConsent.findOne({ customerId: liveCustomer._id }).lean();
+    if (normalizedConsent?.whatsapp?.status === "OPTED_OUT") {
+      recipient.status = "SKIPPED";
+      recipient.skipReason = "CUSTOMER_OPTED_OUT";
+      await recipient.save();
+
+      await WhatsAppCampaign.updateOne(
+        { _id: recipient.campaignId },
+        { $inc: { excludedCount: 1, optOutCount: 1 } }
+      );
+      summary.skipped++;
+      summary.details.push({
+        recipientId: recipient._id.toString(),
+        campaignId: campaignIdStr,
+        phone: recipient.recipientPhone,
+        status: "SKIPPED",
+        skipReason: "CUSTOMER_OPTED_OUT",
+      });
+      continue;
+    }
+
     // 7. PRE-DISPATCH CHECK 4: Customer Lifecycle Status
     if (liveCustomer.status === "BLOCKED" || liveCustomer.status === "INACTIVE") {
       const skipReason = `CUSTOMER_${liveCustomer.status}`;
@@ -336,9 +370,10 @@ export async function processDueCampaignRecipients(
     }
 
     // 10. GLOBAL RATE LIMITER TOKEN ACQUISITION
-    // Strictly enforces max 10 messages/sec shared globally across all workers
+    // Enforces configurable campaign limit capped at max 10 messages/sec globally
+    const effectiveRateLimit = Math.min(10, Math.max(1, liveCampaign.rateLimitPerSecond || 10));
     const tokenResult = await acquireMarketingDispatchToken({
-      limitPerSec: 10,
+      limitPerSec: effectiveRateLimit,
       waitForToken: true,
       maxWaitMs: 3000,
       smoothPacing: true,
@@ -414,11 +449,13 @@ export async function processDueCampaignRecipients(
           throw new Error("Simulated network timeout connecting to Meta Graph API");
         }
 
-        if (options?.simulateFailureForTest) {
+        if (options?.simulateFailureForTest || options?.simulateTransientFailureForTest) {
           sendResult = {
             success: false,
             status: "FAILED",
-            error: "Simulated Meta template rejection for failure watchdog test",
+            error: options?.simulateTransientFailureForTest
+              ? "Simulated transient provider error (429/503)"
+              : "Simulated Meta template rejection for failure watchdog test",
             isSimulated: true,
           };
         } else {
@@ -501,31 +538,67 @@ export async function processDueCampaignRecipients(
           status: "SENT",
         });
       } else {
-        recipient.status = "FAILED";
-        recipient.error = sendResult.error || "Meta rejected template dispatch";
-        recipient.failedAt = new Date();
-        await recipient.save();
+        const maxAttempts = recipient.maxAttempts || 3;
+        const canRetryWithBackoff =
+          (Boolean(options?.simulateTransientFailureForTest) || !options?.simulateFailureForTest) &&
+          recipient.attempts < maxAttempts;
 
-        await WhatsAppCampaign.updateOne(
-          { _id: recipient.campaignId },
-          { $inc: { failedCount: 1 } }
-        );
+        if (canRetryWithBackoff) {
+          // Release cooldown reservation so customer can still be retried
+          if (cooldownClaim.marketingCooldownUntil) {
+            await Customer.updateOne(
+              { _id: liveCustomer._id },
+              { $set: { marketingCooldownUntil: cooldownClaim.marketingCooldownUntil } }
+            );
+          } else {
+            await Customer.updateOne(
+              { _id: liveCustomer._id },
+              { $unset: { marketingCooldownUntil: "" } }
+            );
+          }
 
-        // Evaluate failure watchdog (> 5% failures after >= 20 attempts)
-        const watchdog = await evaluateCampaignFailureWatchdog(recipient.campaignId);
-        if (watchdog.triggered) {
-          // Watchdog automatically paused campaign due to error threshold; halt worker
-          break;
+          const backoffMs = Math.pow(2, Math.max(0, recipient.attempts - 1)) * 30_000;
+          recipient.status = "PENDING";
+          recipient.lockedAt = undefined;
+          recipient.lockedBy = undefined;
+          recipient.nextRetryAt = new Date(Date.now() + backoffMs);
+          recipient.error = sendResult.error || "Transient dispatch error; scheduled for backoff retry";
+          await recipient.save();
+
+          summary.details.push({
+            recipientId: recipient._id.toString(),
+            campaignId: campaignIdStr,
+            phone: recipient.recipientPhone,
+            status: "RETRY_SCHEDULED",
+            error: recipient.error,
+          });
+        } else {
+          recipient.status = "FAILED";
+          recipient.error = sendResult.error || "Meta rejected template dispatch";
+          recipient.failedAt = new Date();
+          await recipient.save();
+
+          await WhatsAppCampaign.updateOne(
+            { _id: recipient.campaignId },
+            { $inc: { failedCount: 1 } }
+          );
+
+          // Evaluate failure watchdog (> 5% failures after >= 20 attempts)
+          const watchdog = await evaluateCampaignFailureWatchdog(recipient.campaignId);
+          if (watchdog.triggered) {
+            // Watchdog automatically paused campaign due to error threshold; halt worker
+            break;
+          }
+
+          summary.failed++;
+          summary.details.push({
+            recipientId: recipient._id.toString(),
+            campaignId: campaignIdStr,
+            phone: recipient.recipientPhone,
+            status: "FAILED",
+            error: recipient.error,
+          });
         }
-
-        summary.failed++;
-        summary.details.push({
-          recipientId: recipient._id.toString(),
-          campaignId: campaignIdStr,
-          phone: recipient.recipientPhone,
-          status: "FAILED",
-          error: recipient.error,
-        });
       }
     } finally {
       // ALWAYS decrement activeDispatches when transport completes or aborts
@@ -565,4 +638,80 @@ export async function processDueCampaignRecipients(
   }
 
   return summary;
+}
+
+/**
+ * Simulation-only helper: simulates delivery/read webhook state transitions for
+ * SENT recipients so analytics and delivery status pipelines can be demonstrated
+ * end-to-end without calling any external Meta endpoint.
+ */
+export async function simulateCampaignDeliveryUpdates(campaignId?: string): Promise<{
+  deliveredUpdated: number;
+  readUpdated: number;
+}> {
+  const features = getFeatureConfig();
+  if (!features.isSimulationMode || features.whatsappRealSending) {
+    throw new Error("Delivery status simulation is only allowed when running in simulation mode.");
+  }
+
+  await connectToDatabase();
+  const { reconcileCampaignCounters } = await import("@/lib/campaigns/campaign-service");
+  const now = new Date();
+
+  const deliveredFilter: Record<string, any> = {
+    status: "DELIVERED",
+    metaMessageId: { $regex: /^wamid\.sim_/ },
+  };
+  if (campaignId) deliveredFilter.campaignId = campaignId;
+
+  let readUpdated = 0;
+  const delivRecipients = await WhatsAppCampaignRecipient.find(deliveredFilter).limit(25);
+  for (const r of delivRecipients) {
+    r.status = "READ";
+    r.readAt = now;
+    await r.save();
+    readUpdated++;
+
+    if (r.messageLogId) {
+      await WhatsAppMessageLog.updateOne(
+        { _id: r.messageLogId, status: { $in: ["SENT", "DELIVERED"] } },
+        { $set: { status: "READ", readAt: now } }
+      );
+    }
+  }
+
+  const filter: Record<string, any> = {
+    status: "SENT",
+    metaMessageId: { $regex: /^wamid\.sim_/ },
+  };
+  if (campaignId) filter.campaignId = campaignId;
+
+  const sentRecipients = await WhatsAppCampaignRecipient.find(filter).limit(50);
+  let deliveredUpdated = 0;
+
+  for (const r of sentRecipients) {
+    r.status = "DELIVERED";
+    r.deliveredAt = now;
+    await r.save();
+    deliveredUpdated++;
+
+    if (r.messageLogId) {
+      await WhatsAppMessageLog.updateOne(
+        { _id: r.messageLogId, status: "SENT" },
+        { $set: { status: "DELIVERED", deliveredAt: now } }
+      );
+    }
+  }
+
+  const touchedIds = Array.from(
+    new Set([
+      ...sentRecipients.map((r) => r.campaignId.toString()),
+      ...delivRecipients.map((r) => r.campaignId.toString()),
+    ])
+  );
+  for (const cId of touchedIds) {
+    await reconcileCampaignCounters(cId);
+  }
+
+  return { deliveredUpdated, readUpdated };
 }

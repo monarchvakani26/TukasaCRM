@@ -1,9 +1,20 @@
 import mongoose, { Schema, Model, Document } from "mongoose";
-import { CampaignStatus, ICampaignAuditEntry } from "@/types/models";
+import { CampaignAudienceMode, CampaignStatus, ICampaignAuditEntry } from "@/types/models";
 
 export interface IWhatsAppCampaignDocument extends Document {
   name: string;
   description?: string;
+  offerTitle?: string;
+  offerDescription?: string;
+  messageContent?: string;
+  campaignStartDate?: Date;
+  campaignEndDate?: Date;
+  audienceMode?: CampaignAudienceMode;
+  adminApproved: boolean;
+  approvedBy?: string;
+  approvedAt?: Date;
+  approvalNote?: string;
+  rateLimitPerSecond: number;
   templateName: string;
   templateLanguage: string;
   templateParameters: Record<string, string>;
@@ -37,7 +48,7 @@ const CampaignAuditSchema = new Schema<ICampaignAuditEntry>(
   {
     action: {
       type: String,
-      enum: ["CREATED", "EDITED", "ACTIVATED", "PAUSED", "RESUMED", "CANCELLED", "AUTO_HALTED", "COMPLETED"],
+      enum: ["CREATED", "EDITED", "APPROVED", "ACTIVATED", "PAUSED", "RESUMED", "CANCELLED", "AUTO_HALTED", "COMPLETED"],
       required: true,
     },
     performedBy: { type: String, required: true },
@@ -60,6 +71,33 @@ const WhatsAppCampaignSchema = new Schema<IWhatsAppCampaignDocument>(
       trim: true,
       maxlength: [500, "Description cannot exceed 500 characters"],
     },
+    offerTitle: {
+      type: String,
+      trim: true,
+      maxlength: [140, "Offer title cannot exceed 140 characters"],
+    },
+    offerDescription: {
+      type: String,
+      trim: true,
+      maxlength: [500, "Offer description cannot exceed 500 characters"],
+    },
+    messageContent: {
+      type: String,
+      trim: true,
+      maxlength: [2000, "Message content cannot exceed 2000 characters"],
+    },
+    campaignStartDate: { type: Date },
+    campaignEndDate: { type: Date },
+    audienceMode: {
+      type: String,
+      enum: ["ALL_ELIGIBLE", "ACTIVE_MEMBERS", "EXPIRING_MEMBERS", "CUSTOM"],
+      default: "CUSTOM",
+    },
+    adminApproved: { type: Boolean, default: false, index: true },
+    approvedBy: { type: String },
+    approvedAt: { type: Date },
+    approvalNote: { type: String, maxlength: 500 },
+    rateLimitPerSecond: { type: Number, default: 10, min: 1, max: 10 },
     templateName: {
       type: String,
       required: [true, "Template name is required"],

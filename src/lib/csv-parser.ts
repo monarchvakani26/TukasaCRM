@@ -112,18 +112,50 @@ export function parseCsvText(csvText: string, maxRows = 5000): CsvParseResult {
 }
 
 /**
- * Maps known alias header names to standard customer fields
+ * Maps known alias header names (including Google Contacts, phone & email CSV exports) to standard customer fields
  */
 export function mapHeaderToStandardField(header: string): string | null {
   const h = header.toLowerCase().replace(/[\s_-]+/g, "");
-  if (["name", "customername", "fullname", "clientname"].includes(h)) return "name";
-  if (["phone", "phonenumber", "mobile", "mobilenumber", "contact", "contactnumber"].includes(h)) return "phone";
-  if (["email", "emailaddress"].includes(h)) return "email";
+  if (["name", "customername", "fullname", "clientname", "displayname"].includes(h)) return "name";
+  if (["firstname", "givenname"].includes(h)) return "firstName";
+  if (["lastname", "familyname", "surname"].includes(h)) return "lastName";
+  if (
+    [
+      "phone",
+      "phonenumber",
+      "mobile",
+      "mobilenumber",
+      "contact",
+      "contactnumber",
+      "phone1value",
+      "primaryphone",
+      "cell",
+      "mobilephone",
+    ].includes(h)
+  ) {
+    return "phone";
+  }
+  if (["email", "emailaddress", "email1value", "primaryemail"].includes(h)) return "email";
   if (["gender", "sex"].includes(h)) return "gender";
   if (["birthday", "dob", "dateofbirth", "birthdate"].includes(h)) return "birthday";
-  if (["address", "location", "city"].includes(h)) return "address";
+  if (["address", "location", "city", "address1formatted", "homeaddress"].includes(h)) return "address";
   if (["notes", "note", "remark", "remarks"].includes(h)) return "notes";
-  if (["tags", "tag", "labels", "label"].includes(h)) return "tags";
+  if (["tags", "tag", "labels", "label", "groupmembership"].includes(h)) return "tags";
   return null;
+}
+
+const STRICT_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+export function normalizeAndValidateEmail(raw?: string | null): {
+  email?: string;
+  valid: boolean;
+} {
+  if (!raw || typeof raw !== "string") return { valid: true };
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return { valid: true };
+  if (!STRICT_EMAIL_REGEX.test(trimmed)) {
+    return { valid: false };
+  }
+  return { email: trimmed, valid: true };
 }
 

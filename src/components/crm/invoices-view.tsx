@@ -135,6 +135,32 @@ export function InvoicesView({ userRole }: { userRole?: string }) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
+  // Membership & WhatsApp OTP Verification state inside Create Invoice modal
+  const [activeMemberships, setActiveMemberships] = useState<
+    Array<{
+      id: string;
+      customerId: string;
+      membershipNumber: string;
+      planName: string;
+      discountType: string;
+      discountValue: number;
+    }>
+  >([]);
+  const [selectedMembershipId, setSelectedMembershipId] = useState("");
+  const [billingTransactionId, setBillingTransactionId] = useState("");
+  const [membershipBenefitPreview, setMembershipBenefitPreview] = useState<{
+    eligible: boolean;
+    reason?: string;
+    discountAmount: number;
+    benefitType?: string;
+  } | null>(null);
+  const [otpId, setOtpId] = useState("");
+  const [otpCodeInput, setOtpCodeInput] = useState("");
+  const [otpVerified, setOtpVerified] = useState(false);
+  const [otpSimulationHint, setOtpSimulationHint] = useState<string | null>(null);
+  const [otpStatusMsg, setOtpStatusMsg] = useState<string | null>(null);
+  const [isOtpBusy, setIsOtpBusy] = useState(false);
+
   // Collect Payment Form State
   const [collectAmount, setCollectAmount] = useState(0);
   const [collectMethod, setCollectMethod] = useState<"UPI" | "CASH" | "CARD" | "ONLINE">("UPI");
@@ -236,6 +262,154 @@ export function InvoicesView({ userRole }: { userRole?: string }) {
     fetchOptions();
   }, [fetchOptions]);
 
+  // Lookup active memberships whenever a 10-digit customer phone is entered in Create Invoice
+  useEffect(() => {
+    const digits = customerPhone.replace(/\D/g, "").slice(-10);
+    if (!showCreateModal || digits.length !== 10) {
+      setActiveMemberships([]);
+      setSelectedMembershipId("");
+      setMembershipBenefitPreview(null);
+      setOtpId("");
+      setOtpCodeInput("");
+      setOtpVerified(false);
+      setOtpSimulationHint(null);
+      return;
+    }
+
+    let cancelled = false;
+    fetch(`/api/crm/memberships?status=ACTIVE&search=${encodeURIComponent(digits)}`)
+      .then((r) => r.json())
+      .then((json) => {
+        if (cancelled) return;
+        if (json.success && json.data?.memberships) {
+          setActiveMemberships(json.data.memberships);
+        } else {
+          setActiveMemberships([]);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setActiveMemberships([]);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [customerPhone, showCreateModal]);
+
+  // Server-side benefit calculation whenever selected membership or line items change
+  useEffect(() => {
+    if (!selectedMembershipId) {
+      setMembershipBenefitPreview(null);
+      return;
+    }
+    const chosen = activeMemberships.find((m) => m.id === selectedMembershipId);
+    const validItems = lineItems.filter((it) => it.description.trim().length > 0);
+    if (!chosen || validItems.length === 0) {
+      setMembershipBenefitPreview(null);
+      return;
+    }
+
+    let cancelled = false;
+    fetch("/api/crm/memberships/calculate-discount", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        membershipId: chosen.id,
+        customerId: chosen.customerId,
+        items: validItems.map((it) => ({
+          serviceId: it.serviceId || undefined,
+          description: it.description.trim(),
+          quantity: it.quantity || 1,
+          unitPrice: Number(it.unitPrice) || 0,
+        })),
+      }),
+    })
+      .then((r) => r.json())
+      .then((json) => {
+        if (cancelled) return;
+        if (json.success && json.data) {
+          setMembershipBenefitPreview(json.data);
+        } else {
+          setMembershipBenefitPreview({
+            eligible: false,
+            reason: json.error?.message || json.error || "Unable to compute membership discount",
+            discountAmount: 0,
+          });
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedMembershipId, activeMemberships, lineItems]);
+
+  const handleRequestMembershipOtp = async () => {
+    const chosen = activeMemberships.find((m) => m.id === selectedMembershipId);
+    if (!chosen) return;
+    const txId = billingTransactionId || `TX-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    setBillingTransactionId(txId);
+    setOtpStatusMsg(null);
+    setFormError(null);
+    try {
+      setIsOtpBusy(true);
+      const res = await fetch("/api/crm/memberships/otp/request", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          customerId: chosen.customerId,
+          membershipId: chosen.id,
+          billingTransactionId: txId,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error?.message || json.error || "Could not send membership OTP");
+      }
+      setOtpId(json.data.otpId);
+      setOtpVerified(false);
+      setOtpSimulationHint(json.data.simulationOtp || null);
+      setOtpStatusMsg("Simulated WhatsApp 6-digit OTP generated (valid 3 min).");
+    } catch (err: any) {
+      setFormError(err.message || "Failed to send OTP");
+    } finally {
+      setIsOtpBusy(false);
+    }
+  };
+
+  const handleVerifyMembershipOtp = async () => {
+    const chosen = activeMemberships.find((m) => m.id === selectedMembershipId);
+    if (!chosen || !billingTransactionId) return;
+    setOtpStatusMsg(null);
+    setFormError(null);
+    try {
+      setIsOtpBusy(true);
+      const res = await fetch("/api/crm/memberships/otp/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          otpId: otpId || undefined,
+          customerId: chosen.customerId,
+          membershipId: chosen.id,
+          billingTransactionId,
+          otpCode: otpCodeInput,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error?.message || json.error || "Invalid OTP code");
+      }
+      setOtpId(json.data.otpId);
+      setOtpVerified(true);
+      setOtpSimulationHint(null);
+      setOtpStatusMsg("OTP verified and locked to this invoice.");
+    } catch (err: any) {
+      setFormError(err.message || "OTP verification failed");
+    } finally {
+      setIsOtpBusy(false);
+    }
+  };
+
   // Handle appointment prefilling
   const handleSelectAppointment = (aptId: string) => {
     setSelectedAppointmentId(aptId);
@@ -297,7 +471,9 @@ export function InvoicesView({ userRole }: { userRole?: string }) {
     });
 
     let disc = 0;
-    if (discountType === "PERCENTAGE") {
+    if (selectedMembershipId && membershipBenefitPreview?.eligible) {
+      disc = Math.min(sub, membershipBenefitPreview.discountAmount || 0);
+    } else if (discountType === "PERCENTAGE") {
       disc = Math.round((sub * Math.min(100, discountValue)) / 100);
     } else {
       disc = Math.min(sub, discountValue);
@@ -344,6 +520,13 @@ export function InvoicesView({ userRole }: { userRole?: string }) {
       return;
     }
 
+    if (selectedMembershipId) {
+      if (!otpVerified || !otpId || !billingTransactionId) {
+        setFormError("Please request and verify the customer's 6-digit WhatsApp OTP before applying membership discount.");
+        return;
+      }
+    }
+
     try {
       setIsSubmitting(true);
       const payload = {
@@ -363,6 +546,13 @@ export function InvoicesView({ userRole }: { userRole?: string }) {
         paymentMethod: liveTotals.paidAmount > 0 ? paymentMethod : undefined,
         notes: invoiceNotes.trim() || undefined,
         sendWhatsAppReceipt,
+        ...(selectedMembershipId
+          ? {
+              membershipId: selectedMembershipId,
+              membershipOtpId: otpId,
+              billingTransactionId,
+            }
+          : {}),
       };
 
       const res = await fetch("/api/crm/invoices", {
@@ -386,6 +576,14 @@ export function InvoicesView({ userRole }: { userRole?: string }) {
       setDiscountValue(0);
       setTaxRate(0);
       setInvoiceNotes("");
+      setSelectedMembershipId("");
+      setBillingTransactionId("");
+      setMembershipBenefitPreview(null);
+      setOtpId("");
+      setOtpCodeInput("");
+      setOtpVerified(false);
+      setOtpSimulationHint(null);
+      setOtpStatusMsg(null);
       setShowCreateModal(false);
 
       fetchInvoices(1);
@@ -1174,6 +1372,100 @@ export function InvoicesView({ userRole }: { userRole?: string }) {
                 </div>
               </div>
 
+              {/* Active Membership & WhatsApp OTP Redemption Block */}
+              {activeMemberships.length > 0 && (
+                <div className="p-3.5 rounded-xl border border-primary/30 bg-primary/5 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-bold uppercase tracking-wider text-foreground">
+                      Membership Discount &amp; OTP Verification
+                    </p>
+                    {otpVerified && <Badge variant="success">OTP Verified</Badge>}
+                  </div>
+                  <select
+                    value={selectedMembershipId}
+                    onChange={(e) => {
+                      setSelectedMembershipId(e.target.value);
+                      setOtpId("");
+                      setOtpCodeInput("");
+                      setOtpVerified(false);
+                      setOtpSimulationHint(null);
+                      setOtpStatusMsg(null);
+                      setBillingTransactionId(`TX-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
+                    }}
+                    className="w-full h-9 rounded-lg border border-input bg-card px-2.5 text-xs font-medium"
+                  >
+                    <option value="">-- Do not apply membership discount --</option>
+                    {activeMemberships.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.membershipNumber} — {m.planName} (
+                        {m.discountType === "PERCENTAGE"
+                          ? `${m.discountValue}% off`
+                          : `${formatCurrency(m.discountValue)} off`}
+                        )
+                      </option>
+                    ))}
+                  </select>
+
+                  {selectedMembershipId && membershipBenefitPreview && (
+                    <div className="text-xs space-y-2">
+                      {membershipBenefitPreview.eligible ? (
+                        <>
+                          <p className="font-semibold text-emerald-700">
+                            Server-verified discount eligible: -{formatCurrency(membershipBenefitPreview.discountAmount)} (
+                            {membershipBenefitPreview.benefitType})
+                          </p>
+                          {!otpVerified && (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={handleRequestMembershipOtp}
+                                isLoading={isOtpBusy}
+                                className="h-8 text-xs"
+                              >
+                                {otpId ? "Resend WhatsApp OTP" : "Send WhatsApp OTP"}
+                              </Button>
+                              {otpId && (
+                                <>
+                                  <input
+                                    type="text"
+                                    maxLength={6}
+                                    value={otpCodeInput}
+                                    onChange={(e) => setOtpCodeInput(e.target.value.replace(/\D/g, ""))}
+                                    placeholder="6-digit OTP"
+                                    className="w-28 h-8 rounded-md border border-input bg-card px-2 text-xs font-mono text-center"
+                                  />
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    onClick={handleVerifyMembershipOtp}
+                                    isLoading={isOtpBusy}
+                                    className="h-8 text-xs"
+                                  >
+                                    Verify OTP
+                                  </Button>
+                                </>
+                              )}
+                            </div>
+                          )}
+                          {otpSimulationHint && (
+                            <p className="text-[11px] font-mono bg-amber-100 text-amber-900 px-2.5 py-1 rounded">
+                              Authorized Demo Simulation OTP: <strong>{otpSimulationHint}</strong>
+                            </p>
+                          )}
+                          {otpStatusMsg && <p className="text-[11px] text-muted-foreground">{otpStatusMsg}</p>}
+                        </>
+                      ) : (
+                        <p className="text-rose-700">
+                          Not eligible: {membershipBenefitPreview.reason}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Discount & Tax Row */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-border/80">
                 <div className="space-y-1.5">
@@ -1184,8 +1476,9 @@ export function InvoicesView({ userRole }: { userRole?: string }) {
                     <select
                       id={discTypeSelectId}
                       value={discountType}
+                      disabled={Boolean(selectedMembershipId && membershipBenefitPreview?.eligible)}
                       onChange={(e) => setDiscountType(e.target.value as any)}
-                      className="h-10 rounded-lg border border-input bg-card px-2.5 text-xs font-medium"
+                      className="h-10 rounded-lg border border-input bg-card px-2.5 text-xs font-medium disabled:opacity-50"
                     >
                       <option value="FLAT">Flat ₹ Discount</option>
                       <option value="PERCENTAGE">% Percentage</option>
@@ -1194,9 +1487,14 @@ export function InvoicesView({ userRole }: { userRole?: string }) {
                       type="number"
                       aria-label="Discount Value"
                       min={0}
-                      value={discountValue}
+                      disabled={Boolean(selectedMembershipId && membershipBenefitPreview?.eligible)}
+                      value={
+                        selectedMembershipId && membershipBenefitPreview?.eligible
+                          ? membershipBenefitPreview.discountAmount
+                          : discountValue
+                      }
                       onChange={(e) => setDiscountValue(Number(e.target.value))}
-                      className="flex-1 h-10 rounded-lg border border-input bg-card px-3 text-xs font-semibold text-right"
+                      className="flex-1 h-10 rounded-lg border border-input bg-card px-3 text-xs font-semibold text-right disabled:opacity-50"
                     />
                   </div>
                 </div>

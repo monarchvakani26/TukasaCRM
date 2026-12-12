@@ -117,10 +117,15 @@ async function runMilestone6Phase3Tests() {
     const navFor = (role: "OWNER" | "RECEPTIONIST" | "STAFF") =>
       siteConfig.navigation.filter((n) => n.allowedRoles.includes(role)).map((n) => n.href);
 
-    assert(navFor("OWNER").length === 7, `OWNER should see 7 nav links, got ${navFor("OWNER").length}`);
     assert(
-      !navFor("RECEPTIONIST").includes("/staff") && navFor("RECEPTIONIST").length === 6,
-      "RECEPTIONIST must see 6 operational links and NOT /staff"
+      navFor("OWNER").length === 8 && navFor("OWNER").includes("/memberships"),
+      `OWNER should see 8 nav links including /memberships, got ${navFor("OWNER").length}`
+    );
+    assert(
+      !navFor("RECEPTIONIST").includes("/staff") &&
+        navFor("RECEPTIONIST").includes("/memberships") &&
+        navFor("RECEPTIONIST").length === 7,
+      "RECEPTIONIST must see 7 operational links (including /memberships) and NOT /staff"
     );
     assert(
       navFor("STAFF").length === 2 &&
@@ -128,7 +133,7 @@ async function runMilestone6Phase3Tests() {
         navFor("STAFF").includes("/appointments"),
       `STAFF must only see /dashboard and /appointments, got ${JSON.stringify(navFor("STAFF"))}`
     );
-    console.log("  ✓ 1A: Navigation items match OWNER (7), RECEPTIONIST (6), STAFF (2)");
+    console.log("  ✓ 1A: Navigation items match OWNER (8), RECEPTIONIST (7), STAFF (2)");
 
     // =========================================================================
     // 2. Staff Administration Endpoints (OWNER vs RECEPTIONIST vs STAFF)

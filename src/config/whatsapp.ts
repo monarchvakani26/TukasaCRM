@@ -1,3 +1,5 @@
+import { getFeatureConfig } from "@/config/features";
+
 /**
  * Centralized Meta WhatsApp Cloud API Configuration
  * Official Meta Graph API v21.0
@@ -22,20 +24,10 @@ export function getWhatsAppConfig(): WhatsAppConfig {
   const appSecret = process.env.WHATSAPP_APP_SECRET?.trim();
   const webhookVerifyToken = process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN?.trim();
 
-  const isProduction = process.env.NODE_ENV === "production";
-  const explicitSimEnv = process.env.WHATSAPP_SIMULATION_MODE?.trim().toLowerCase();
+  const features = getFeatureConfig();
+  const isSimulationMode = features.isSimulationMode;
 
-  let isSimulationMode: boolean;
-  if (explicitSimEnv === "true") {
-    isSimulationMode = true;
-  } else if (explicitSimEnv === "false") {
-    isSimulationMode = false;
-  } else {
-    // Default: only simulate in local dev; production defaults to live Meta API
-    isSimulationMode = !isProduction;
-  }
-
-  // Detect missing production credentials - NEVER silently simulate in production
+  // Detect missing production credentials when live sending is explicitly requested
   let configurationError: string | null = null;
   if (!isSimulationMode) {
     if (!token || !phoneNumberId) {

@@ -2,6 +2,7 @@ import mongoose, { Schema, Model, Document } from "mongoose";
 import {
   CustomerStatus,
   WhatsAppConsentStatus,
+  MarketingChannelConsentStatus,
   WhatsAppConsentSource,
   ConsentEvidenceType,
   IConsentEvidence,
@@ -20,6 +21,9 @@ export interface ICustomerDocument extends Document {
   whatsappConsent: WhatsAppConsentStatus;
   whatsappConsentUpdatedAt?: Date;
   whatsappConsentSource?: WhatsAppConsentSource;
+  emailConsent: MarketingChannelConsentStatus;
+  emailConsentUpdatedAt?: Date;
+  emailConsentSource?: WhatsAppConsentSource;
   consentEvidence?: IConsentEvidence;
   consentAuditLog?: IConsentAuditEntry[];
   totalVisits: number;
@@ -160,6 +164,21 @@ const CustomerSchema = new Schema<ICustomerDocument>(
       default: Date.now,
     },
     whatsappConsentSource: {
+      type: String,
+      enum: ["CRM_MANUAL", "WEB_BOOKING", "WHATSAPP_INBOUND", "IMPORT"],
+      default: "CRM_MANUAL",
+    },
+    emailConsent: {
+      type: String,
+      enum: ["UNKNOWN", "CONSENTED", "OPTED_OUT"],
+      default: "UNKNOWN",
+      index: true,
+    },
+    emailConsentUpdatedAt: {
+      type: Date,
+      default: Date.now,
+    },
+    emailConsentSource: {
       type: String,
       enum: ["CRM_MANUAL", "WEB_BOOKING", "WHATSAPP_INBOUND", "IMPORT"],
       default: "CRM_MANUAL",

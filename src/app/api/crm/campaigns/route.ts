@@ -9,6 +9,13 @@ import { z } from "zod";
 const CreateCampaignSchema = z.object({
   name: z.string().trim().min(2, "Campaign name must be at least 2 characters").max(120),
   description: z.string().trim().max(500).optional(),
+  offerTitle: z.string().trim().max(140).optional(),
+  offerDescription: z.string().trim().max(500).optional(),
+  messageContent: z.string().trim().max(2000).optional(),
+  campaignStartDate: z.string().optional().nullable(),
+  campaignEndDate: z.string().optional().nullable(),
+  audienceMode: z.enum(["ALL_ELIGIBLE", "ACTIVE_MEMBERS", "EXPIRING_MEMBERS", "CUSTOM"]).optional(),
+  rateLimitPerSecond: z.number().int().min(1).max(10).optional(),
   templateName: z.string().trim().min(1, "Template name is required"),
   templateLanguage: z.string().trim().default("en"),
   templateParameters: z.record(z.any()).default({}),
@@ -91,6 +98,8 @@ export async function POST(req: NextRequest) {
 
     const { campaign, breakdown, isExisting } = await createCampaignDraft({
       ...parsed.data,
+      campaignStartDate: parsed.data.campaignStartDate || undefined,
+      campaignEndDate: parsed.data.campaignEndDate || undefined,
       scheduledFor: parsed.data.scheduledFor || undefined,
       createdBy: (authUser as any).id || (authUser as any).userId,
     });
